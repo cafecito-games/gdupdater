@@ -66,7 +66,7 @@ func TestMacArchiveFrameworkLinks(t *testing.T) {
 	check(t, os.Symlink("A", filepath.Join(path, "Versions/Current")))
 	check(t, os.Symlink("Versions/Current/Fruit", filepath.Join(path, "Fruit")))
 	payload := filepath.Join(t.TempDir(), "payload.zip")
-	_, _, err := archive(src, payload, model.Release{Target: model.MacOS})
+	_, _, err := archive(src, payload, model.Release{Target: model.MacOS}, false)
 	check(t, err)
 	in, err := os.Open(payload)
 	check(t, err)

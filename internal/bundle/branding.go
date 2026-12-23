@@ -27,10 +27,7 @@ func loadIcon(path string) (image.Image, error) {
 	if path == "" {
 		return nil, nil
 	}
-	if err := checkFile(path, 16<<20); err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(path)
+	data, err := readFile(path, 16<<20)
 	if err != nil {
 		return nil, err
 	}

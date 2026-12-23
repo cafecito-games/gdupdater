@@ -70,10 +70,7 @@ func macEntry(app, gameID string) (string, error) {
 		}
 	}
 	path := filepath.Join(app, "Contents", "Info.plist")
-	if err := checkFile(path, 1<<20); err != nil {
-		return "", err
-	}
-	data, err := os.ReadFile(path)
+	data, err := readFile(path, 1<<20)
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +149,7 @@ func prepareMac(o Options, name string, r model.Release) error {
 			if info.Mode().Type() == fs.ModeSymlink {
 				return nil
 			}
-			return copyFile(filepath.Join(o.Input, path), filepath.Join(tmp, path), info.Mode().Perm())
+			return copyVisited(source, path, info, filepath.Join(tmp, path))
 		})
 		if err != nil {
 			return err
