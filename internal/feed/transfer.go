@@ -165,6 +165,11 @@ func (c *Candidate) Download(ctx context.Context, dest string, progress func(int
 	}()
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(file, h, &countedWriter{report: progress}), io.LimitReader(r, c.Size+1))
+	// The transport can return EOF as cancellation closes the body. Honor
+	// cancellation before interpreting a short read as an integrity failure.
+	if cause := ctx.Err(); cause != nil {
+		return classify(cause)
+	}
 	if err != nil {
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			return model.Error("untrusted", errors.New("truncated payload"))
@@ -177,9 +182,6 @@ func (c *Candidate) Download(ctx context.Context, dest string, progress func(int
 	}
 	if n != c.Size || hex.EncodeToString(h.Sum(nil)) != c.SHA256 {
 		return model.Error("untrusted", fmt.Errorf("payload length or SHA-256 mismatch for build %d", c.Release.Build))
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	if err := file.Sync(); err != nil {
 		return err
