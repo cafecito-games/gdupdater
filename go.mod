@@ -8,7 +8,7 @@ require (
 	github.com/tc-hib/winres v0.3.1
 	github.com/theupdateframework/go-tuf/v2 v2.4.2
 	golang.org/x/sys v0.43.0
-	golang.org/x/text v0.36.0
+	golang.org/x/text v0.45.0
 	howett.net/plist v1.0.1
 )
 
