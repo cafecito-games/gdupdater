@@ -4,12 +4,16 @@
 # gdkit:license:end
 
 extends Node
-## Focused checks for disabled launches and the native pipe boundary.
+## Focused checks for disabled launches, the native pipe boundary and the
+## runtime's handling of helper failures.
 
 ## The same pipe implementation the runtime uses in an exported game.
 const PipeClient = preload("res://addons/gdupdater/pipe_client.gd")
+## The runtime script, instantiated apart from the disabled autoload.
+const Updater = preload("res://addons/gdupdater/game_updater.gd")
 
 var _errors: Array[String]
+var _events: Array[String]
 var _messages: Array[String]
 var _disconnects: int
 
@@ -54,8 +58,72 @@ func _ready() -> void:
 		await get_tree().process_frame
 	assert(_disconnects == 3)
 	assert(_messages == ["pêche", "pear", "apple"])
+
+	# A handler that closes the pipe must not hear about the bytes behind its frame.
+	client = PipeClient.new()
+	assert(client.start(ProjectSettings.globalize_path("res://tests/echo.sh")))
+	client.message.connect(client.close.unbind(1))
+	client.disconnected.connect(_on_disconnect)
+	client._receive(("{}\n" + "x".repeat(65536)).to_utf8_buffer())
+	assert(_disconnects == 3)
+
+	# During a trial the helper refuses everything except the confirmation.
+	# One queued behind such a refusal must still reach the helper.
+	var updater: Updater = _start_updater("trial")
+	updater.helper_ready.connect(updater.confirm_startup.unbind(1), CONNECT_DEFERRED)
+	updater.check_for_updates()
+	await _expect(updater, ["failed busy Another update is active.", "confirmed"])
+
+	updater = _start_updater("refuse")
+	updater.check_for_updates()
+	await _expect(updater, ["failed not_writable Move the game to a writable directory."])
+
+	# Nothing is owed after a local cancellation, so losing the helper is silent.
+	updater = _start_updater("vanish")
+	updater.check_for_updates()
+	updater.cancel()
+	assert(_events == ["cancelled"])
+	while updater._client != null:
+		await get_tree().process_frame
+	await _expect(updater, ["cancelled"])
+
 	print("GDUpdater runtime checks passed")
 	get_tree().quit()
+
+
+func _start_updater(mode: String) -> Updater:
+	_events.clear()
+	OS.set_environment("GDUPDATER_TEST_HELPER", mode)
+	var updater: Updater = Updater.new()
+	add_child(updater)
+	updater._identity = {
+		"game_id": "orchard",
+		"channel": "stable",
+		"target": "test",
+		"build": 41.0,
+	}
+	updater._agent = ProjectSettings.globalize_path("res://tests/helper.sh")
+	updater._state = Updater.State.IDLE
+	updater.failed.connect(_on_updater_error)
+	updater.cancelled.connect(_events.append.bind("cancelled"))
+	updater.startup_confirmed.connect(_events.append.bind("confirmed"))
+	return updater
+
+
+func _expect(updater: Updater, events: Array[String]) -> void:
+	var deadline: int = Time.get_ticks_msec() + 5000
+	while _events.size() < events.size() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	# Let a wrongly repeated failure arrive before comparing.
+	for frame_index: int in range(3):
+		await get_tree().process_frame
+	assert(_events == events)
+	assert(updater.get_state() == Updater.State.IDLE)
+	updater.queue_free()
+
+
+func _on_updater_error(problem: GDUpdateError) -> void:
+	_events.append("failed %s %s" % [problem.code, problem.message])
 
 
 func _on_message(fields: Dictionary[String, Variant]) -> void:

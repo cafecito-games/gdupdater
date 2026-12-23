@@ -101,6 +101,10 @@ func _quit_for_update() -> void:
 Merge this into the screen's existing script and keep the signals and
 `_ready()` code already there. `confirm_startup()` goes last in `_ready()`.
 
+Keep the first check connected to `startup_confirmed`. The first launch of
+a newly installed build is a trial, and until it is confirmed every call
+except `confirm_startup()` fails with `busy`.
+
 Adapt the node paths, wording and layout to the game. When adding nodes to a
 `.tscn` by hand, match the scene's existing layout containers and tell the
 developer to check the placement in the editor.
@@ -116,6 +120,11 @@ developer to check the placement in the editor.
   unblocked and report that choice.
 - **Automatic downloads.** Calling `download()` from `update_available`
   without asking is allowed. Restarting without asking is not.
+- **Interrupted downloads.** A download fails when no data arrives for 60
+  seconds and has no overall time limit. Calling `download()` again continues
+  from the bytes already received when the host supports HTTP Range
+  requests, and starts over otherwise. Offer a retry on a `retryable`
+  failure instead of discarding the update.
 - **Save migrations.** The updater leaves `user://` alone. A rollback
   returns the player to the older build with the same saves, so delay any
   migration an older build cannot read until the new build is confirmed.
@@ -128,7 +137,7 @@ developer to check the placement in the editor.
 | `get_build() -> int` | Installed build number, or 0 while disabled. |
 | `confirm_startup() -> void` | Mark this build as working. Idempotent. |
 | `check_for_updates() -> void` | Refresh signed metadata and pick a candidate. |
-| `download() -> void` | Download and stage the candidate. |
+| `download() -> void` | Download and stage the candidate. Resumes an interrupted download. |
 | `cancel() -> void` | Cancel a check or download. An armed switch continues. |
 | `install_and_restart() -> void` | Authorize the switch. Quit on `handoff_ready`. |
 | `get_state() -> State` | `DISABLED`, `IDLE`, `CHECKING`, `AVAILABLE`, `DOWNLOADING`, `VERIFYING`, `READY` or `HANDOFF`. |
@@ -146,8 +155,8 @@ developer to check the placement in the editor.
 | `update_ready(release: GDUpdateRelease)` | Staged. Offer the restart. |
 | `handoff_ready` | The switch is armed. Quit now. |
 | `recovered(failed_build: int, restored_build: int)` | A rollback happened. Tell the player. |
-| `cancelled` | A check or download was cancelled. |
-| `failed(problem: GDUpdateError)` | See the codes below. |
+| `cancelled` | A check or download was cancelled. State and release are as before it. |
+| `failed(problem: GDUpdateError)` | A request the game made failed. See the codes below. |
 
 `GDUpdateRelease` has `build`, `version`, `channel`, `size_bytes`, `required`
 and `notes`. Show notes as plain text. `GDUpdateError` has `code`, `message`
@@ -156,7 +165,7 @@ and `retryable`.
 | Code | What the game should do |
 | --- | --- |
 | `disabled` | Hide update controls. |
-| `busy` | Wait for the running operation or another instance. |
+| `busy` | Wait for the running operation or another instance. Before `startup_confirmed`, confirm startup first. |
 | `offline` | Keep playing. Retry later without an alarm. |
 | `untrusted`, `invalid_package` | Discard the candidate. The publisher must fix the feed. |
 | `expired` | The feed was not renewed, or the system clock is wrong. |

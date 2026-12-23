@@ -55,6 +55,9 @@ and command line. Use CI instead if the editor environment should have no
 access to signing credentials.
 
 On **Publish and verify**, choose the local repository and minimum build.
+Leave the minimum empty to keep the one already published for the target.
+The CLI refuses to lower it without `--allow-lower-minimum`, which the
+panel does not pass.
 Choose **Preview publication**, then **Review and publish**. Confirm the
 destination, channel, target, build, minimum build and digest. The panel
 repeats the dry run before writing. Changed inputs require a fresh preview.

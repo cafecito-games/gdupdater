@@ -184,6 +184,11 @@ func _release_checks() -> void:
 	assert(not _button("publish").disabled)
 	_field("Minimum", "39")
 	assert(_button("publish").disabled)
+	# An empty minimum leaves the choice to the publisher.
+	_field("Minimum", "")
+	_button("check_publish").pressed.emit()
+	await _done()
+	assert(not _button("publish").disabled)
 	_field("Minimum", "40")
 	var timestamp: String = _fixture.path_join("repository/metadata/timestamp.json")
 	var before: String = FileAccess.get_sha256(timestamp)

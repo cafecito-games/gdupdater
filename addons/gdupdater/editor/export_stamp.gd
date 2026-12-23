@@ -7,6 +7,9 @@
 extends EditorExportPlugin
 ## Writes the external compatibility stamp for opted-in direct desktop exports.
 
+## Owner of the addon version lookup shared with the release panel.
+const CLI = preload("cli.gd")
+
 
 func _get_name() -> String:
 	return "GDUpdater"
@@ -34,12 +37,12 @@ func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _
 			direct = true
 	if not direct:
 		return
-	var config: ConfigFile = ConfigFile.new()
-	if config.load("res://addons/gdupdater/plugin.cfg") != OK:
+	var version: String = CLI.plugin_version()
+	if version.is_empty():
 		push_error("Missing GDUpdater plugin.cfg. Reinstall the addon.")
 		return
 	var stamp: Dictionary[String, String] = {
-		"version": str(config.get_value("plugin", "version")),
+		"version": version,
 		"preset": preset.get_preset_name(),
 		"target": target,
 	}

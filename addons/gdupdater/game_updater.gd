@@ -22,7 +22,8 @@ signal update_ready(release: GDUpdateRelease)
 signal handoff_ready
 ## A request failed or was refused. Inspect problem.code before retrying.
 signal failed(problem: GDUpdateError)
-## A check or download was cancelled and returned to its previous safe state.
+## A check or download was cancelled. The state and the selected release are
+## what they were before that operation began.
 signal cancelled
 ## The state changed on the main thread.
 signal state_changed(state: State)
@@ -36,6 +37,7 @@ enum State { DISABLED, IDLE, CHECKING, AVAILABLE, DOWNLOADING, VERIFYING, READY,
 const PipeClient = preload("pipe_client.gd")
 const _VERSION: String = "0.1.0-dev"
 const _HELLO_TIMEOUT_MS: int = 10000
+const _UNAVAILABLE: String = "The update helper is unavailable."
 
 var _state: State = State.DISABLED
 var _safe_state: State = State.IDLE
@@ -249,18 +251,31 @@ func _exit_tree() -> void:
 		_client.close()
 
 
-func _disconnect_helper(code: String = "helper_failed") -> void:
+func _disconnect_helper(problem: GDUpdateError = null) -> void:
+	# The pipe can report its own failure after a handler already dropped it.
+	if _client == null:
+		return
 	_closing_pid = _client.close()
 	_client = null
 	set_process(_closing_pid > 0)
+	# Losing an idle helper breaks no promise to the game. The next request
+	# starts a new one, so only a waiting caller hears about the failure.
+	var owed: bool = _confirm_pending or not _operation.is_empty()
 	_connected = false
 	_confirm_pending = false
 	_cancel_id = ""
 	_release = null
 	_safe_state = State.IDLE
-	_finish_error(
-			GDUpdateError.new(code, "The update helper is unavailable.", code != "incompatible")
-	)
+	if not owed:
+		_finish(State.IDLE)
+	elif problem == null:
+		_finish_error(GDUpdateError.new("helper_failed", _UNAVAILABLE, true))
+	else:
+		_finish_error(problem)
+
+
+func _reject_helper() -> void:
+	_disconnect_helper(GDUpdateError.new("incompatible", _UNAVAILABLE, false))
 
 
 func _receive(fields: Dictionary[String, Variant]) -> void:
@@ -295,14 +310,22 @@ func _accept_failure(fields: Dictionary[String, Variant]) -> void:
 	):
 		_disconnect_helper()
 		return
+	var may_retry: bool = fields["retryable"]
+	var problem: GDUpdateError = GDUpdateError.new(
+			str(fields["code"]),
+			str(fields["message"]),
+			may_retry
+	)
 	# A refused handshake terminates the helper. Close immediately so EOF
 	# cannot produce a second failure for the same request.
 	if _request == "hello":
-		_disconnect_helper(str(fields["code"]))
+		_disconnect_helper(problem)
 		return
-	_confirm_pending = false
-	var may_retry: bool = fields["retryable"]
-	_finish_error(GDUpdateError.new(str(fields["code"]), str(fields["message"]), may_retry))
+	# A confirmation queued behind another request is still owed to the helper.
+	# Dropping it here would let a healthy trial build be rolled back.
+	if _request == "confirm_startup":
+		_confirm_pending = false
+	_finish_error(problem)
 
 
 func _accept_hello(fields: Dictionary[String, Variant]) -> void:
@@ -313,11 +336,11 @@ func _accept_hello(fields: Dictionary[String, Variant]) -> void:
 			or not capabilities is Array
 			or "trial-v1" not in capabilities
 	):
-		_disconnect_helper("incompatible")
+		_reject_helper()
 		return
 	for key: String in ["game_id", "build", "channel", "target"]:
 		if fields.get(key) != _identity[key]:
-			_disconnect_helper("incompatible")
+			_reject_helper()
 			return
 	var has_recovery: bool = fields.has("failed_build") or fields.has("restored_build")
 	if (
@@ -327,7 +350,7 @@ func _accept_hello(fields: Dictionary[String, Variant]) -> void:
 					or fields.get("restored_build") != get_build()
 			)
 	):
-		_disconnect_helper("incompatible")
+		_reject_helper()
 		return
 	_connected = true
 	_request = ""
@@ -347,7 +370,7 @@ func _handle_event(event: String, fields: Dictionary[String, Variant]) -> void:
 	):
 		var received: int = fields["received"]
 		download_progress.emit(received, _release.size_bytes)
-	elif event == "verifying" and _request in ["download", "install_and_restart"]:
+	elif event == "verifying" and _request == "download":
 		_set_state(State.VERIFYING)
 	elif event == "handoff_ready" and _request == "install_and_restart" and _state != State.HANDOFF:
 		_set_state(State.HANDOFF)
