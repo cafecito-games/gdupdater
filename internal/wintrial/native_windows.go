@@ -59,6 +59,10 @@ func Start(executable string) (*Process, error) {
 	// renderer enabled. Hosted runners lack a default audio endpoint.
 	args := []string{executable, "--audio-driver", "Dummy", "--verbose",
 		"--log-file", filepath.Join(filepath.Dir(executable), "trial.log")}
+	// Keep the release preset independent of the CI renderer choice.
+	if os.Getenv("GDUPDATER_SWIFTSHADER") == "" {
+		args = append(args, "--rendering-driver", "opengl3_angle")
+	}
 	cmd, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(args))
 	if err != nil {
 		return nil, err

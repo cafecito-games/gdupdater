@@ -13,7 +13,10 @@ invalid locations and unsigned app rejection. This needs no signing identity.
 1. Produce the two fixtures with `sh tests/macos/export.sh "$PWD/out/mac"`
    using the stock 4.7.2 editor and matching macOS template. The unsigned
    fixtures can also be exported on Linux. Transfer both complete .app
-   directories preserving executable bits and the bundle structure.
+   directories preserving executable bits and the bundle structure. Stock
+   templates supply a universal executable with an arm64 slice. For a thin
+   build, run `lipo -thin arm64` on a fresh copy of each game executable,
+   replacing the unsigned executable before any signing step.
 2. On an authorized signing Mac, sign any nested code first, then sign each
    Orchard.app with a Developer ID Application identity, hardened runtime
    and a secure timestamp. Verify the identity and bundle seal. Archive each

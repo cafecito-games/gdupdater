@@ -2,7 +2,9 @@
 
 Run `task test:trial:windows` from the repository root on x86-64 Windows with a desktop session. Install Go 1.26, Task 3, gdkit 0.17.0 and the stock Godot 4.7.2 editor with matching Windows export templates. Put Task and gdkit on PATH. Set `GODOT` to the absolute path of the editor's `_console.exe` wrapper. The player exports and supervisor both use the Windows GUI subsystem.
 
-The [Windows native trial workflow](../../.github/workflows/windows-trial.yml) installs pinned downloads on a fresh hosted runner. For software rendering it sets `GALLIUM_DRIVER=llvmpipe` and points `GDUPDATER_MESA` at a directory containing only the x64 Mesa `opengl32.dll` and `libgallium_wgl.dll`. Omit these variables on a machine with working OpenGL 3.3. The test copies any files from this directory beside each temporary executable, so use a trusted installation.
+The [Windows native trial workflow](../../.github/workflows/windows-trial.yml) installs pinned downloads on a fresh hosted runner. This probe requests Godot's built-in ANGLE driver because hosted native OpenGL failed to create a window. The [Windows Direct3D software adapter](https://learn.microsoft.com/en-us/windows/win32/direct3d11/direct3d-11-1-features) can render on machines without a GPU. The test logs the adapter and driver reported by Godot.
+
+If the first window fails to initialize, CI can run the entire test again with a fresh export for Vulkan. To reproduce this fallback, set `GDUPDATER_SWIFTSHADER` to the absolute path of a trusted x64 `vk_swiftshader.dll` from Chrome. The fixture copies it beside each executable as `vulkan-1.dll`. Both paths require a Windows display and a real rendered frame. Only the editor runs headless. A private Windows job object bounds cleanup to the test's descendants. Failed runs print the tail of their temporary engine logs.
 
 ## What a passing run establishes
 

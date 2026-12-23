@@ -142,17 +142,26 @@ func setup(t *testing.T) *fixture {
 func (f *fixture) export(build int, fruit string) {
 	n := strconv.Itoa(build)
 	f.write(filepath.Join(f.project, "fruit.txt"), fruit+"\n")
+	// Alternate formats to prove each release is self-contained. Only the
+	// isolated test copy changes. No publisher tooling touches the PCK.
+	preset, err := os.ReadFile("../examples/game/export_presets.cfg")
+	must(f.T, err)
+	embedded := build != 42
+	f.write(filepath.Join(f.project, "export_presets.cfg"), strings.Replace(string(preset),
+		"binary_format/embed_pck=true", "binary_format/embed_pck="+strconv.FormatBool(embedded), 1))
 	dir := f.path("export" + n)
 	must(f.T, os.Mkdir(dir, 0700))
 	f.run(f.godot, "--headless", "--path", f.project, "--export-release", "Linux", filepath.Join(dir, "orchard.x86_64"))
+	_, err = os.Stat(filepath.Join(dir, "orchard.pck"))
+	f.assert((embedded && os.IsNotExist(err)) || (!embedded && err == nil), "wrong PCK layout for %d", build)
 	args := []string{"prepare", "--config", "orchard.toml", "--target", model.Target, "--channel", "stable",
 		"--build", n, "--version", "0.6.0", "--root", "repo-keys/root.json", "--input", dir, "--output", "prepared" + n}
 	f.run(f.cli, append(args, "--dry-run")...)
-	_, err := os.Stat(f.path("prepared" + n))
+	_, err = os.Stat(f.path("prepared" + n))
 	f.assert(os.IsNotExist(err), "prepare preview wrote output")
 	f.run(f.cli, args...)
 	f.run(f.cli, "package", "--input", "prepared"+n, "--output", "packages"+n)
-	f.record("exported and packaged build %d • 0.6.0 • %s", build, fruit)
+	f.record("exported and packaged build %d • 0.6.0 • %s • embedded PCK=%t", build, fruit, embedded)
 }
 
 func (f *fixture) publish(repo string, build int) {
