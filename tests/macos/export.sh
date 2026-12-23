@@ -26,6 +26,9 @@ for build in 41 42; do
     printf '%s\n' "$build" > "$work/build.txt"
     sed "s|^application/version=.*|application/version=\"$build\"|" \
         "$fixture/export_presets.cfg" > "$work/export_presets.cfg"
+    if [ -n "${GDUPDATER_MAC_TEMPLATE:-}" ]; then
+        printf '\ncustom_template/release="%s"\n' "$GDUPDATER_MAC_TEMPLATE" >> "$work/export_presets.cfg"
+    fi
     app="$output/$build/Orchard.app"
     if ! "${GODOT:-godot}" --headless --path "$work" --export-release macOS "$app" \
         >"$work/export.log" 2>&1 || grep -q 'ERROR:' "$work/export.log"; then

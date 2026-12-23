@@ -28,3 +28,14 @@ jobs:
           go test -v -count=1 ./...
           go test -race ./...
           CGO_ENABLED=0 go build -trimpath -o out/bin/ ./cmd/...
+      - name: Check the signing scripts without credentials
+        run: |
+          bash -n tests/macos/ci/sign.sh
+          /usr/bin/xcrun swiftc -o "$RUNNER_TEMP/import-identity" tests/macos/ci/import.swift
+          bash tests/macos/ci/install.sh
+      - name: Prepare unsigned Orchard exports with a placeholder team
+        env:
+          GDUPDATER_TEAM_ID: AAAAA11111
+        run: |
+          task prepare:e2e:macos
+          sh tests/macos/export.sh "$GDUPDATER_MAC_FIXTURES"

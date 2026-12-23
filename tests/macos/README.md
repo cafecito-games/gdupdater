@@ -9,6 +9,7 @@ Run `go test -v ./internal/macbundle` for disposable directory exchanges,
 invalid locations and unsigned app rejection. This needs no signing identity.
 
 ## Signed test handoff
+See [CI signing and Bóveda provisioning](../../docs/macos-signing.md) for the protected workflow.
 
 1. Produce the two fixtures with `sh tests/macos/export.sh "$PWD/out/mac"`
    using the stock 4.7.2 editor and matching macOS template. The unsigned
@@ -49,8 +50,8 @@ blindly repeat a swap after a sync failure.
 This separate acceptance test uses the production agent, signed TUF metadata,
 a fresh HTTPS server on `127.0.0.1:45141` and three real Godot exports.
 Use a disposable desktop account on Apple Silicon with a writable home on
-local APFS. Allow several GB for copies and archives. Use the same checkout
-for both tasks. The fixture tools trust a temporary loopback certificate
+local APFS. Allow several GB for copies and archives. Check out the same
+commit used by the signing job. The fixture tools trust a temporary loopback certificate
 through the `gdupdater_testca` build tag. No Keychain changes are needed.
 Keep these diagnostic apps and their disposable signing keys out of releases.
 
@@ -78,10 +79,9 @@ number for each export. It thins the stock executable to arm64 before
 `42/Orchard.app`, `43/Orchard.app`, a pristine `seed/` repository and
 private TUF `keys/`. Keep the latter two directories on the test Mac.
 
-### Publisher handoff and Gatekeeper
+### Publisher handoff
 
-Wait for separate authorization before any Apple signing, submission or
-external delivery. An authorized publisher signs the native extension
+The authorized signing job or local publisher signs the native extension
 in `Contents/Frameworks` and the agent in `Contents/Helpers` before sealing
 each whole app with the expected Developer ID Application identity,
 hardened runtime and timestamp. Preserve the bundle ID
@@ -90,20 +90,82 @@ and validate all three apps using the process described above. Place the
 final stapled apps back in the three numbered folders. Do not run
 `prepare` again on sealed apps.
 
-Through the approved distribution path, download the final ZIP of build 41
-in a browser. Expand it in Finder and move the quarantined app into
-`$GDUPDATER_MAC_ORCHARD/downloaded/Orchard.app`. Keep quarantine intact.
-Use an interactive session to observe the Gatekeeper assessment. Stop if
-macOS blocks or translocates the test application.
+On the publishing Mac, run the following after notarization and stapling.
+The task consumes the same workspace and expected Team ID. It neither
+submits code to Apple nor opens any game.
+
+```sh
+go test -v -count=1 -tags=macsigned -timeout=20m \
+  -run '^TestExportMacHandoff$' ./tests/macos
+```
+
+The test packages and publishes builds 41, 42 and 43 in order. It verifies
+each signed snapshot and its payload against the sealed source before
+creating `$GDUPDATER_MAC_ORCHARD/handoff/`. Only this directory belongs in
+the desktop artifact. Never upload `keys/`, the parent workspace, a
+Keychain, signing credentials, temporary signing files or the private seed.
+
+```text
+handoff/
+  initial.zip
+  root.json
+  timestamps/
+    41.json
+    42.json
+    43.json
+  repo/
+    metadata/
+    targets/
+```
+
+The timestamp signatures expire after one day. Run the desktop test before
+the first expiry. For an expired artifact, export a fresh handoff from the
+signed fixtures and their original test keys. Move the old handoff aside
+first. A fresh CI job can also build a new complete set. Keep the matching
+initial app, root, repository and timestamps together.
+
+### Desktop run with a public artifact
+
+Use the expected Team ID from the publisher and a private directory outside
+Downloads. The desktop needs Go 1.26, Task, Xcode tools and an interactive
+Apple Silicon session. It needs no Apple or TUF signing keys, Godot editor,
+template, signing service access or system trust changes.
+
+```sh
+export GDUPDATER_TEAM_ID='YOURTEAMID'
+export GDUPDATER_MAC_ORCHARD="$HOME/GDUpdater Orchard acceptance"
+mkdir -m 700 "$GDUPDATER_MAC_ORCHARD"
+mkdir -m 700 "$GDUPDATER_MAC_ORCHARD/downloaded"
+```
+
+Download the public artifact in a browser and use Finder to extract it.
+Arrange it as shown above under `$GDUPDATER_MAC_ORCHARD/handoff/`.
+Keep the original `handoff/initial.zip` intact. In Finder expand the
+browser-delivered `initial.zip` and move its `Orchard.app` to
+`$GDUPDATER_MAC_ORCHARD/downloaded/Orchard.app`. Check for a real quarantine
+attribute with `xattr -p com.apple.quarantine` on that app. If it is absent,
+download the original build 41 ZIP directly through an approved browser
+delivery path. Never create, strip or edit quarantine attributes for a test.
+
+For a local run with no `handoff/` directory, the harness can also generate
+a temporary handoff from the numbered signed apps, `seed/` and `keys/`.
+This path still requires the browser-downloaded quarantined build 41 in
+`downloaded/`. Observe Gatekeeper in the interactive session. Stop if macOS
+blocks or translocates the test application.
 
 ```sh
 task test:e2e:macos
 ```
 
-The task uses disposable copies. It checks Developer ID, stapling, the
-downloaded app's resource seal and executable, and the embedded TUF root.
-It packages, publishes and independently verifies each build. Only the first
-game is opened by the harness. The agent must launch all subsequent games
+The harness checks Developer ID, stapling and the downloaded app's seal
+before trusting its embedded root. The public root must match. It checks
+the signed timestamp, snapshot and targets versions 2, 3 and 4 for builds
+41, 42 and 43 respectively. It checks every app file and framework link
+against independently verified payloads, including the initial ZIP and
+retained apps. Each transition serves only verified repository objects
+from a disposable directory over loopback HTTPS. The CLI independently
+verifies each transition. Only the first game is opened by the harness.
+The agent must launch all subsequent games
 through LaunchServices. Each update runs with the origin unavailable after
 handoff. The test requires zero requests during activation and recovery.
 

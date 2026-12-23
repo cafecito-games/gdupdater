@@ -17,11 +17,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cafecito-games/gdupdater/internal/macbundle"
 	"github.com/cafecito-games/gdupdater/internal/model"
 	"golang.org/x/sys/unix"
 )
@@ -135,9 +135,28 @@ func TestSignedMacOrchard(t *testing.T) {
 	require(t, err)
 	cli := filepath.Join(runDir, "gdupdater")
 	run(t, "go", "build", "-trimpath", "-tags=gdupdater_testca", "-o", cli, "../../cmd/gdupdater")
-	repo, keys := filepath.Join(runDir, "repo"), filepath.Join(dir, "keys")
-	require(t, os.CopyFS(repo, os.DirFS(filepath.Join(dir, "seed"))))
+	handoff := filepath.Join(dir, "handoff")
+	if _, err := os.Lstat(handoff); errors.Is(err, os.ErrNotExist) {
+		// A local publisher can exercise the same public-only replay path
+		// without manually exporting a separate desktop handoff first.
+		handoff = filepath.Join(runDir, "local-handoff")
+		exportHandoff(t, dir, handoff, id)
+	} else {
+		require(t, err)
+	}
 	app := filepath.Join(runDir, "Orchard.app")
+	downloaded := filepath.Join(dir, "downloaded/Orchard.app")
+	run(t, "/usr/bin/xattr", "-p", "com.apple.quarantine", downloaded)
+	run(t, "/usr/bin/ditto", "--qtn", downloaded, app)
+	run(t, "/usr/bin/xattr", "-p", "com.apple.quarantine", app)
+	require(t, macbundle.CheckLocation(app))
+	root := sealedRoot(t, app, id, 41)
+	prior := map[int]signedBuild{}
+	publish := func(build int) {
+		t.Helper()
+		advance(t, handoff, runDir, root, id, build, prior)
+		run(t, cli, "verify", "--repository", feedURL, "--root", filepath.Join(runDir, "root.json"))
+	}
 	home, err := os.UserHomeDir()
 	require(t, err)
 	support := filepath.Join(home, "Library", "Application Support")
@@ -165,58 +184,9 @@ func TestSignedMacOrchard(t *testing.T) {
 	_, err = file.WriteString("saved-41")
 	require(t, err)
 	require(t, file.Close())
-	f.serve(repo)
-	root := filepath.Join(keys, "root.json")
-	rootBytes, err := os.ReadFile(root)
-	require(t, err)
-	check := func(path string, build int) {
-		t.Helper()
-		verify(t, path, strconv.Itoa(build), id)
-		resources := filepath.Join(path, "Contents/Resources/gdupdater")
-		var r model.Release
-		require(t, model.Read(filepath.Join(resources, "release.json"), &r))
-		require(t, r.Validate())
-		if r.GameID != orchardID || r.Publisher != id.TeamID || r.Target != model.MacOS || r.Channel != "stable" || r.Feed != feedURL || r.Build != build {
-			t.Fatal("fixture release belongs to a different install")
-		}
-		b, err := os.ReadFile(filepath.Join(resources, "root.json"))
-		require(t, err)
-		if !bytes.Equal(b, rootBytes) {
-			t.Fatal("different TUF root")
-		}
-	}
-	for _, build := range []int{41, 42, 43} {
-		n := strconv.Itoa(build)
-		source := filepath.Join(dir, n, "Orchard.app")
-		check(source, build)
-		run(t, "/usr/bin/xcrun", "stapler", "validate", source)
-		input := filepath.Join(runDir, "input-"+n)
-		require(t, os.Mkdir(input, 0700))
-		run(t, "/usr/bin/ditto", source, filepath.Join(input, "Orchard.app"))
-		run(t, cli, "package", "--input", input, "--output", filepath.Join(runDir, "packages-"+n))
-	}
-	publish := func(build int) {
-		t.Helper()
-		run(t, cli, "publish", "--repository", repo, "--keys", keys, "--input", filepath.Join(runDir, "packages-"+strconv.Itoa(build)))
-		run(t, cli, "verify", "--repository", feedURL, "--root", root)
-	}
+	f.serve(filepath.Join(runDir, "repo"))
 	publish(41)
-	downloaded := filepath.Join(dir, "downloaded/Orchard.app")
-	run(t, "/usr/bin/xattr", "-p", "com.apple.quarantine", downloaded)
-	run(t, "/usr/bin/ditto", "--qtn", downloaded, app)
-	run(t, "/usr/bin/xattr", "-p", "com.apple.quarantine", app)
-	run(t, "/usr/bin/xcrun", "stapler", "validate", app)
-	check(app, 41)
-	// Compare the exact signed app with its independently downloaded copy.
-	for _, path := range []string{"Contents/_CodeSignature/CodeResources", "Contents/MacOS/Orchard"} {
-		expected, err := os.ReadFile(filepath.Join(dir, "41/Orchard.app", path))
-		require(t, err)
-		actual, err := os.ReadFile(filepath.Join(app, path))
-		require(t, err)
-		if !bytes.Equal(actual, expected) {
-			t.Fatal("download differs from the published 41")
-		}
-	}
+	prior[41].check(t, app, id)
 	count := f.requests.Load()
 	first := exec.Command("/usr/bin/open", "-n", "-W", app)
 	require(t, first.Start())
@@ -246,7 +216,7 @@ func TestSignedMacOrchard(t *testing.T) {
 		if f.expect(old, "ready").Candidate != next {
 			t.Fatal("wrong stage")
 		}
-		check(app, old)
+		prior[old].check(t, app, id)
 		f.send("hold_handoff")
 		f.expect(old, "handoff_ready")
 		count = f.requests.Load()
@@ -271,7 +241,7 @@ func TestSignedMacOrchard(t *testing.T) {
 		if f.requests.Load() != count {
 			t.Fatal("network dependency during activation or recovery")
 		}
-		check(app, 42)
+		prior[42].check(t, app, id)
 		var tx struct {
 			ID, Phase, Reason string
 			Previous          model.Selector
@@ -289,13 +259,13 @@ func TestSignedMacOrchard(t *testing.T) {
 				t.Fatal("42 unconfirmed")
 			}
 			previous = retained
-			check(previous, 41)
+			prior[41].check(t, previous, id)
 		} else {
 			if tx.Phase != "reported" || tx.Reason != "exit_before_confirmation" {
 				t.Fatalf("unexpected recovery: %s %s", tx.Phase, tx.Reason)
 			}
-			check(retained, 43)
-			check(previous, 41)
+			prior[43].check(t, retained, id)
+			prior[41].check(t, previous, id)
 		}
 		f.offline.Store(false)
 	}

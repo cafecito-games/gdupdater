@@ -1,0 +1,98 @@
+name: Sign Orchard acceptance fixtures
+on:
+  workflow_dispatch:
+    inputs:
+      authorize:
+        type: boolean
+        required: true
+        default: false
+        description: Sign five disposable Orchard bundles and submit them to Apple for notarization
+
+permissions: {}
+concurrency:
+  group: macos-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.repository == 'cafecito-games/gdupdater' && github.ref == 'refs/heads/main' && inputs.authorize
+    environment: macos-signing
+    runs-on: macos-15
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GOTOOLCHAIN: local
+      GDUPDATER_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Check the signing scope and install pinned tools
+        env:
+          VAULT_URL: ${{ vars.BOVEDA_URL }}
+        run: |
+          test "$(uname -m)" = arm64
+          [[ "$VAULT_URL" == https://* && "$GDUPDATER_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          bash tests/macos/ci/install.sh
+      - name: Export and validate unsigned fixtures
+        run: |
+          /usr/bin/xcrun swiftc -o "$RUNNER_TEMP/import-identity" tests/macos/ci/import.swift
+          task prepare:e2e:macos
+          sh tests/macos/export.sh "$GDUPDATER_MAC_FIXTURES"
+      - name: Fetch named signing material through GitHub OIDC
+        uses: cafecito-games/boveda/action@2d5ac39da31517e7d0c6becd28266793be24180e # v0.4.0
+        with:
+          url: ${{ vars.BOVEDA_URL }}
+          identity-id: gdupdater-ci-macos
+          project: gdupdater
+          environment: prod
+          path: /signing/macos
+          recursive: "false"
+          export-env: "false"
+          export-token: "false"
+          revoke-token: "true"
+          secrets: |
+            developer_id_p12_base64
+            developer_id_p12_password
+            appstore_connect_key_id
+            appstore_connect_issuer_id
+            appstore_connect_private_key_base64
+          write-files: |
+            developer_id_p12_base64: orchard-private/identity.base64
+            developer_id_p12_password: orchard-private/password
+            appstore_connect_key_id: orchard-private/key-id
+            appstore_connect_issuer_id: orchard-private/issuer
+            appstore_connect_private_key_base64: orchard-private/key.base64
+      - name: Sign nested code, notarize and staple
+        run: bash tests/macos/ci/sign.sh
+      - name: Remove signing inputs
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:?}/orchard-private"
+      - name: Package and independently verify the public snapshots
+        run: |
+          task handoff:e2e:macos
+          mkdir "$GDUPDATER_MAC_ORCHARD/handoff/probes"
+          for build in 41 42; do
+            ditto -c -k --keepParent "$GDUPDATER_MAC_FIXTURES/$build/Orchard.app" \
+              "$GDUPDATER_MAC_ORCHARD/handoff/probes/$build.zip"
+          done
+      - name: Retain only the signed test downloads and public feed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-orchard-${{ github.sha }}
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ env.GDUPDATER_MAC_ORCHARD }}/handoff/initial.zip
+            ${{ env.GDUPDATER_MAC_ORCHARD }}/handoff/root.json
+            ${{ env.GDUPDATER_MAC_ORCHARD }}/handoff/repo/metadata/*.json
+            ${{ env.GDUPDATER_MAC_ORCHARD }}/handoff/repo/targets/**
+            ${{ env.GDUPDATER_MAC_ORCHARD }}/handoff/timestamps/*.json
+            ${{ env.GDUPDATER_MAC_ORCHARD }}/handoff/probes/*.zip

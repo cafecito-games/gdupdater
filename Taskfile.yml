@@ -104,3 +104,8 @@ tasks:
     platforms: [linux/amd64, darwin/arm64]
     cmds:
       - go build -trimpath -o out/bin/gdupdater-deploy ./cmd/gdupdater-deploy
+  handoff:e2e:macos:
+    desc: Package notarized Orchard test apps and export the public trial snapshots
+    platforms: [darwin/arm64]
+    cmds:
+      - go test -v -count=1 -tags=macsigned -timeout=20m -run '^TestExportMacHandoff$' ./tests/macos

@@ -6,6 +6,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -138,6 +139,11 @@ func copyFile(src, dest string) error {
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		return err
+	}
+	// A freshly written working copy may use LF until Git applies the
+	// checkout rules. Always ship the same Windows wrapper bytes.
+	if filepath.Ext(src) == ".cmd" {
+		data = bytes.ReplaceAll(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), []byte("\n"), []byte("\r\n"))
 	}
 	return os.WriteFile(dest, data, info.Mode().Perm())
 }
