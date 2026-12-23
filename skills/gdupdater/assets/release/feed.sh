@@ -32,12 +32,21 @@ if [[ -z "$repository" || ( "$command" != create && -z "$state" ) ]]; then
 	usage
 fi
 : "${FEED_S3_BUCKET:?set FEED_S3_BUCKET}"
-repository=$(realpath -m "$repository")
+
+# The functions below change directory, and fetch names a directory that does
+# not exist yet, which only GNU realpath can resolve.
+absolute_path() {
+	case "$1" in
+	/*) printf '%s\n' "$1" ;;
+	*) printf '%s/%s\n' "$PWD" "$1" ;;
+	esac
+}
+repository=$(absolute_path "$repository")
 if [[ "$command" == create ]]; then
 	state=$(mktemp -d)
 	trap 'rm -rf "$state"' EXIT
 else
-	state=$(realpath -m "$state")
+	state=$(absolute_path "$state")
 fi
 
 prefix=${FEED_S3_PREFIX:-}
@@ -46,6 +55,8 @@ timestamp=metadata/timestamp.json
 immutable_cache="public, max-age=31536000, immutable"
 timestamp_cache="no-cache, max-age=0, must-revalidate"
 
+# Expanded as ${endpoint[@]+"${endpoint[@]}"} because bash 3.2, the macOS
+# default, treats a plain expansion of an empty array as an unset variable.
 endpoint=()
 if [[ -n "${FEED_S3_ENDPOINT_URL:-}" ]]; then
 	endpoint=(--endpoint-url "$FEED_S3_ENDPOINT_URL")
@@ -56,13 +67,13 @@ if [[ -n "${FEED_S3_ENDPOINT_URL:-}" ]]; then
 fi
 
 s3api() {
-	aws "${endpoint[@]}" s3api "$@"
+	aws ${endpoint[@]+"${endpoint[@]}"} s3api "$@"
 }
 
 s3_sync_down() {
 	local sub_path=$1
 	mkdir -p "$repository/$sub_path"
-	aws "${endpoint[@]}" s3 sync "s3://$FEED_S3_BUCKET/$key_prefix$sub_path" "$repository/$sub_path" \
+	aws ${endpoint[@]+"${endpoint[@]}"} s3 sync "s3://$FEED_S3_BUCKET/$key_prefix$sub_path" "$repository/$sub_path" \
 		--only-show-errors --no-progress
 }
 
@@ -70,14 +81,21 @@ file_digest() {
 	sha256sum "$1" | cut -d' ' -f1
 }
 
-# List feed objects other than the timestamp, payloads and descriptors first.
+# List feed objects other than the timestamp in upload order: payloads and
+# descriptors, then targets metadata, then the remaining metadata.
+#
+# The publisher takes N.targets.json as the proof that version N is used up
+# and signs the next free version. An upload that stops early must therefore
+# never leave N.snapshot.json in the bucket without N.targets.json, or every
+# later run would sign a different snapshot for the same immutable key.
 list_objects() {
 	(
 		cd "$repository"
 		if [[ -d targets ]]; then
 			find targets -type f | LC_ALL=C sort
 		fi
-		find metadata -type f ! -path "$timestamp" | LC_ALL=C sort
+		find metadata -type f -name '*.targets.json' | LC_ALL=C sort
+		find metadata -type f ! -name '*.targets.json' ! -path "$timestamp" | LC_ALL=C sort
 	)
 }
 
@@ -132,7 +150,7 @@ fetch() {
 		fi
 		payload_path="targets/$(dirname "$package")/$payload_digest.$(basename "$package")"
 		mkdir -p "$(dirname "$repository/$payload_path")"
-		aws "${endpoint[@]}" s3 cp "s3://$FEED_S3_BUCKET/$key_prefix$payload_path" \
+		aws ${endpoint[@]+"${endpoint[@]}"} s3 cp "s3://$FEED_S3_BUCKET/$key_prefix$payload_path" \
 			"$repository/$payload_path" --only-show-errors --no-progress
 	done <<<"$descriptors"
 
@@ -206,13 +224,13 @@ push() {
 		fi
 	done < <(list_objects)
 
-	for object_path in "${added[@]}"; do
+	for object_path in ${added[@]+"${added[@]}"}; do
 		create_object "$object_path"
 	done
 
 	# Players fetch through the public URL, so prove that every new object is
 	# readable there before the timestamp starts pointing at it.
-	for object_path in "${added[@]}"; do
+	for object_path in ${added[@]+"${added[@]}"}; do
 		if [[ "$(public_digest "$object_path")" != "$(file_digest "$repository/$object_path")" ]]; then
 			echo "feed.sh: $FEED_URL$object_path does not serve the uploaded bytes." >&2
 			echo "The live timestamp is unchanged. Check the bucket prefix, routing and caches." >&2

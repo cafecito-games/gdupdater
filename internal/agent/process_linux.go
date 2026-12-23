@@ -53,6 +53,17 @@ func (s *session) waitForExit() bool {
 }
 
 func writable(dir string) error { return unix.Access(dir, unix.W_OK) }
+
+// install moves the staged build into place without replacing anything.
+// Filesystems without RENAME_NOREPLACE, such as NTFS and exFAT mounts, get an
+// ordinary rename. The lease holder already found the destination absent.
 func install(stage, dest string) error {
-	return unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, dest, unix.RENAME_NOREPLACE)
+	err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, dest, unix.RENAME_NOREPLACE)
+	if !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.ENOTSUP) {
+		return err
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		return unix.EEXIST
+	}
+	return os.Rename(stage, dest)
 }

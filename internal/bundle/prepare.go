@@ -46,18 +46,27 @@ type project struct {
 
 func config(o Options) (project, model.Release, error) {
 	var p project
-	if err := checkFile(o.Config, 64<<10); err != nil {
-		return project{}, model.Release{}, err
-	}
-	data, err := os.ReadFile(o.Config)
+	data, err := readFile(o.Config, 64<<10)
 	if err != nil {
 		return project{}, model.Release{}, err
 	}
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
 		return project{}, model.Release{}, err
 	}
+	// A missing table would otherwise surface as an unrelated complaint
+	// about the empty feed or entry point it leaves behind.
+	if _, ok := p.Channels[o.Channel]; !ok {
+		return project{}, model.Release{}, fmt.Errorf("no [channels.%s] table in %s", o.Channel, o.Config)
+	}
+	if _, ok := p.Targets[o.Target]; !ok {
+		return project{}, model.Release{}, fmt.Errorf("no [targets.%s] table in %s", o.Target, o.Config)
+	}
 	if !validPath(p.Name) || strings.Contains(p.Name, "/") || p.Name == "game" || strings.HasPrefix(p.Name, ".") {
 		return project{}, model.Release{}, errors.New("invalid public game name")
+	}
+	// Packaging recognises a macOS application by this suffix.
+	if o.Target != model.MacOS && strings.HasSuffix(p.Name, ".app") {
+		return project{}, model.Release{}, fmt.Errorf("game name %q must not end in .app for %s", p.Name, o.Target)
 	}
 	if o.Target == model.Windows && (!windowsPath(p.Name) || !windowsPath(binaryName(p.Name, o.Target)) || !windowsPath(p.Targets[o.Target].Entrypoint)) {
 		return project{}, model.Release{}, errors.New("invalid Windows game or entry point name")
@@ -232,7 +241,7 @@ func Prepare(o Options) (model.Release, error) {
 			if info.IsDir() {
 				return os.Mkdir(dest, 0755)
 			}
-			return copyFile(filepath.Join(o.Input, path), dest, info.Mode().Perm())
+			return copyVisited(src, path, info, dest)
 		})
 	})
 }
@@ -249,6 +258,37 @@ func copyFile(src, dest string, mode fs.FileMode) error {
 	})
 }
 
+// copyVisited copies a file that a walk of root has just validated. Opening
+// it through the root, and comparing it with what the walk saw, keeps a file
+// swapped for a link in the meantime from being read outside the export.
+func copyVisited(root *os.Root, name string, visited fs.FileInfo, dest string) error {
+	input, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	opened, err := input.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(visited, opened) {
+		return fmt.Errorf("%q changed while it was being copied", name)
+	}
+	return createFile(dest, visited.Mode().Perm(), func(w io.Writer) error {
+		_, err := io.Copy(w, input)
+		return err
+	})
+}
+
+// linkOrCopy makes dest a second name for src where the file system allows
+// it, which avoids duplicating a multi-gigabyte archive, and copies otherwise.
+func linkOrCopy(src, dest string, mode fs.FileMode) error {
+	if os.Link(src, dest) == nil {
+		return nil
+	}
+	return copyFile(src, dest, mode)
+}
+
 func createFile(dest string, mode fs.FileMode, write func(io.Writer) error) error {
 	output, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
@@ -257,8 +297,9 @@ func createFile(dest string, mode fs.FileMode, write func(io.Writer) error) erro
 	return errors.Join(write(output), output.Close())
 }
 
-// Check all existing output ancestors before creating anything. A symlink
-// into the export must not cause staging to copy itself recursively.
+// Check all existing output ancestors before creating anything. Links are
+// resolved first, so that an output reaching into the export through a
+// symlink is recognised and staging never copies itself recursively.
 func checkDestination(input, output string) error {
 	if err := checkDir(input); err != nil {
 		return err
@@ -274,33 +315,78 @@ func checkDestination(input, output string) error {
 	if _, err := os.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("output must be a new directory: %q", dest)
 	}
-	return realParents(filepath.Dir(dest), src)
+	parent, err := canonicalDirectory(filepath.Dir(dest))
+	if err != nil {
+		return err
+	}
+	return realParents(parent, src)
 }
 
+// canonicalDirectory resolves the links in the deepest existing ancestor of
+// dir and appends the components that do not exist yet.
+func canonicalDirectory(dir string) (string, error) {
+	for existing := dir; ; existing = filepath.Dir(existing) {
+		_, err := os.Lstat(existing)
+		// A missing volume reports its own root as absent.
+		if errors.Is(err, fs.ErrNotExist) && filepath.Dir(existing) != existing {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		resolved, err := filepath.EvalSymlinks(existing)
+		if err != nil {
+			return "", err
+		}
+		missing, err := filepath.Rel(existing, dir)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(resolved, missing), nil
+	}
+}
+
+// macOS supplies its temporary directories below /var or /tmp, which are
+// links into /private on every installation.
+func systemTemporaryLink(dir string, info os.FileInfo) bool {
+	if runtime.GOOS != "darwin" || (dir != "/tmp" && dir != "/var") || !reparse(info) {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	return err == nil && resolved == "/private"+dir
+}
+
+// realParents requires every existing directory from start up to the volume
+// root to be a real directory, and none of them to be src.
 func realParents(start string, src os.FileInfo) error {
 	for dir := start; ; dir = filepath.Dir(dir) {
+		root := filepath.Dir(dir) == dir
 		info, err := os.Lstat(dir)
-		if errors.Is(err, fs.ErrNotExist) {
+		// A missing drive or unreachable share reports its own root as
+		// absent, and has no parent left to try.
+		if errors.Is(err, fs.ErrNotExist) && !root {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		// macOS supplies its temporary directories below /var or /tmp.
-		if runtime.GOOS == "darwin" && (dir == "/tmp" || dir == "/var") && reparse(info) {
-			if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved == "/private"+dir {
-				continue
-			}
+		if systemTemporaryLink(dir, info) {
+			continue
 		}
-		if !info.IsDir() || reparse(info) || (src != nil && os.SameFile(info, src)) {
-			return errors.New("output must be outside the input, without symlink parents")
+		if src != nil && os.SameFile(info, src) {
+			return errors.New("output must be outside the input")
 		}
-		if filepath.Dir(dir) == dir {
+		if !info.IsDir() || reparse(info) {
+			return fmt.Errorf("%q is a link or not a directory", dir)
+		}
+		if root {
 			return nil
 		}
 	}
 }
 
+// stage builds the output in a sibling directory and renames it into place,
+// so an interrupted run never leaves a partial output behind.
 func stage(output string, write func(string) error) error {
 	parent := filepath.Dir(filepath.Clean(output))
 	if err := os.MkdirAll(parent, 0755); err != nil {
@@ -312,6 +398,11 @@ func stage(output string, write func(string) error) error {
 	}
 	defer os.RemoveAll(tmp)
 	if err := write(tmp); err != nil {
+		return err
+	}
+	// Temporary directories are private to their creator. Whoever publishes
+	// or deploys the result may be a different account.
+	if err := os.Chmod(tmp, 0755); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Clean(output))

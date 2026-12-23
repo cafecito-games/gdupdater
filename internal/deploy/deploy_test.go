@@ -6,6 +6,8 @@
 package deploy
 
 import (
+	"bytes"
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"errors"
@@ -17,11 +19,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cafecito-games/gdupdater/internal/bundle"
 	"github.com/cafecito-games/gdupdater/internal/feed"
 	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/cafecito-games/gdupdater/internal/testkit"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
@@ -56,7 +60,7 @@ func fixture(t *testing.T) Options {
 
 func publish(t *testing.T, o Options, build int) {
 	t.Helper()
-	publishTarget(t, o, build, model.Linux, "/bin/true")
+	publishTarget(t, o, build, model.Linux, testkit.WriteLinuxExecutable(t))
 }
 
 func publishTarget(t *testing.T, o Options, build int, target, executable string) {
@@ -323,5 +327,131 @@ func TestRejectSignedForkWithOlderBuild(t *testing.T) {
 	}
 	if err := Run(t.Context(), o); err == nil || !strings.Contains(err.Error(), "decreasing") || stamp(t, o.Webroot) != o.Expected {
 		t.Fatalf("failed to reject older build in a signed fork: %v", err)
+	}
+}
+
+func TestPermissionsIgnoreUmask(t *testing.T) {
+	o := fixture(t)
+	publish(t, o, 41)
+	previous := syscall.Umask(0077)
+	err := Run(t.Context(), o)
+	syscall.Umask(previous)
+	must(t, err)
+	must(t, filepath.WalkDir(o.Webroot, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil || file == o.Webroot {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		want := fs.FileMode(0644)
+		if entry.IsDir() {
+			want = 0755
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("%s has mode %v, want %v", file, info.Mode().Perm(), want)
+		}
+		return nil
+	}))
+}
+
+func TestRemoveInterruptedWrites(t *testing.T) {
+	o := fixture(t)
+	publish(t, o, 41)
+	must(t, Run(t.Context(), o))
+	o.Expected = stamp(t, o.Webroot)
+	builds := filepath.Join(o.Webroot, "targets", "builds", model.Linux, "41")
+	stale := []string{
+		filepath.Join(o.Webroot, "metadata", ".gdupdater-INTERRUPTED"),
+		filepath.Join(o.Webroot, "targets", "releases", ".gdupdater-INTERRUPTED"),
+		filepath.Join(builds, ".gdupdater-INTERRUPTED"),
+	}
+	// Only regular files in the directories a deployment writes are its own.
+	kept := []string{
+		filepath.Join(o.Webroot, ".gdupdater-unrelated"),
+		filepath.Join(o.Webroot, "metadata", "gdupdater-notes"),
+	}
+	for _, name := range append(stale, kept...) {
+		must(t, os.WriteFile(name, []byte("partial"), 0644))
+	}
+	directory := filepath.Join(o.Webroot, "metadata", ".gdupdater-directory")
+	must(t, os.Mkdir(directory, 0755))
+	kept = append(kept, directory)
+	publish(t, o, 42)
+	must(t, Run(t.Context(), o))
+	for _, name := range stale {
+		if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("left interrupted write %s", name)
+		}
+	}
+	for _, name := range kept {
+		if _, err := os.Lstat(name); err != nil {
+			t.Errorf("removed unrelated %s", name)
+		}
+	}
+}
+
+func TestDeployedObjectIsNotHashedAgain(t *testing.T) {
+	o := fixture(t)
+	publish(t, o, 41)
+	must(t, Run(t.Context(), o))
+	o.Expected = stamp(t, o.Webroot)
+	matches, err := filepath.Glob(filepath.Join(o.Webroot, "targets", "builds", model.Linux, "41", "*.payload.tar.gz"))
+	must(t, err)
+	if len(matches) != 1 {
+		t.Fatalf("deployed payloads: %v", matches)
+	}
+	payload := matches[0]
+	original := read(t, payload)
+	// A same-sized change is visible only to a reader of the whole file.
+	altered := bytes.Repeat([]byte{0}, len(original))
+	must(t, os.WriteFile(payload, altered, 0644))
+	publish(t, o, 42)
+	must(t, Run(t.Context(), o))
+	if !bytes.Equal(read(t, payload), altered) {
+		t.Fatal("rewrote an object of the deployed release")
+	}
+	o.Expected = stamp(t, o.Webroot)
+
+	must(t, os.WriteFile(payload, original[:len(original)-1], 0644))
+	publish(t, o, 43)
+	if err := Run(t.Context(), o); err == nil || !strings.Contains(err.Error(), "length") || stamp(t, o.Webroot) != o.Expected {
+		t.Fatalf("accepted a deployed object of the wrong length: %v", err)
+	}
+	must(t, os.Remove(payload))
+	must(t, Run(t.Context(), o))
+	if !bytes.Equal(read(t, payload), original) {
+		t.Fatal("did not restore a missing deployed object")
+	}
+}
+
+type cancelOnWrite struct {
+	cancel  context.CancelFunc
+	written int
+}
+
+func (c *cancelOnWrite) Write(data []byte) (int, error) {
+	c.cancel()
+	c.written += len(data)
+	return len(data), nil
+}
+
+func TestCancellationStopsObjectCopy(t *testing.T) {
+	dir := t.TempDir()
+	data := bytes.Repeat([]byte("payload"), 1<<18)
+	must(t, os.WriteFile(filepath.Join(dir, "object"), data, 0644))
+	root, err := os.OpenRoot(dir)
+	must(t, err)
+	defer root.Close()
+	obj := document("object", data)
+	must(t, checkObject(t.Context(), root, obj, new(bytes.Buffer)))
+	ctx, cancel := context.WithCancel(t.Context())
+	out := &cancelOnWrite{cancel: cancel}
+	if err := checkObject(ctx, root, obj, out); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation: %v", err)
+	}
+	if out.written == 0 || out.written >= len(data) {
+		t.Fatalf("copied %d of %d bytes after cancellation", out.written, len(data))
 	}
 }

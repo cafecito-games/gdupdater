@@ -14,8 +14,9 @@ fixture=$(cd "$(dirname "$0")/fixture" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$fixture"/project.godot "$fixture"/probe.* "$work/"
+. "$fixture/../../tools.lock"
 gdkit license check "$fixture"
-gdkit format check --diff "$fixture"
+gdkit format check --diff --minimum-version "$GDKIT_VERSION" "$fixture"
 gdkit lint check "$fixture"
 gdkit uid check "$fixture"
 gdkit scene check --diff "$fixture"

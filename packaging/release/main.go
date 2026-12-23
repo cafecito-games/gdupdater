@@ -99,7 +99,7 @@ func stamp(target string) error {
 	}
 	defer root.Close()
 	files := []struct{ name, key string }{
-		{"internal/model/model.go", `(?:const[ \t]+)?Version`},
+		{"internal/model/model.go", `(?:(?:const|var)[ \t]+)?Version`},
 		{"addons/gdupdater/game_updater.gd", `const[ \t]+_VERSION[ \t]*:[ \t]*String`},
 		{"addons/gdupdater/plugin.cfg", "version"},
 		{"packaging/gpm-package.toml", "version"},

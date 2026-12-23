@@ -20,7 +20,9 @@ import (
 )
 
 const addon = "addons/gdupdater"
-const prefix = "gdupdater-" + model.Version + "-"
+const toolsLock = "tests/tools.lock"
+
+var prefix = "gdupdater-" + model.Version + "-"
 
 func main() {
 	if err := build(); err != nil {
@@ -30,6 +32,9 @@ func main() {
 }
 
 func build() error {
+	if err := checkPackager(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll("dist", 0755); err != nil {
 		return err
 	}
@@ -123,6 +128,37 @@ func build() error {
 		return fmt.Errorf("move the existing %s out of the way first", dest)
 	}
 	return os.Rename(out, dest)
+}
+
+// checkPackager rejects any gpm on PATH other than the pinned release, whose
+// slice layout and index format the distribution tests expect.
+func checkPackager() error {
+	lock, err := os.ReadFile(toolsLock)
+	if err != nil {
+		return err
+	}
+	pinned := pinnedVersion(string(lock), "GPM_VERSION")
+	if pinned == "" {
+		return fmt.Errorf("%s does not pin GPM_VERSION", toolsLock)
+	}
+	output, err := exec.Command("gpm", "--version").Output()
+	if err != nil {
+		return fmt.Errorf("cannot run gpm --version, install gpm %s: %w", pinned, err)
+	}
+	if found := strings.TrimSpace(string(output)); found != "gpm version "+pinned {
+		return fmt.Errorf("packaging requires gpm %s, but gpm --version reports %q", pinned, found)
+	}
+	return nil
+}
+
+// pinnedVersion returns the value of a KEY=VALUE line in the tool lock file.
+func pinnedVersion(lock, key string) string {
+	for line := range strings.Lines(lock) {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), key+"="); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 func copyFile(src, dest string) error {

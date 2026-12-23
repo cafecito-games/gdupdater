@@ -27,3 +27,8 @@ func SyncDir(path string) error {
 	defer d.Close()
 	return d.Sync()
 }
+
+func openForRead(path string) (*os.File, error) { return os.Open(path) }
+
+// volumeFull reports platform errors not already expressed as ENOSPC.
+func volumeFull(error) bool { return false }

@@ -4,6 +4,8 @@
 package feed
 
 import (
+	"bytes"
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -162,10 +164,30 @@ func sign[T metadata.Roles](p publisher, role string, m *metadata.Metadata[T]) (
 	return m.ToBytes(false)
 }
 
+// InheritMinimum keeps each target's previously published minimum build.
+const InheritMinimum = -1
+
+// Options selects how a publication treats the minimum playable build.
+type Options struct {
+	// Minimum is the lowest build allowed to keep playing without updating,
+	// or InheritMinimum to carry forward the published value.
+	Minimum int
+	// AllowLowerMinimum permits Minimum to drop below the published value.
+	AllowLowerMinimum bool
+	// DryRun validates the inputs, including online signing keys, without writes.
+	DryRun bool
+}
+
 // Publish validates all records under a single-writer lock, retaining other
 // targets. An empty records slice renews the signed metadata without a build.
-// Dry runs validate the inputs, including online signing keys, without writes.
+// A minimum below the published one is refused.
 func Publish(repository, keys string, records []model.Record, minimum int, dryRun bool) error {
+	return PublishWith(repository, keys, records, Options{Minimum: minimum, DryRun: dryRun})
+}
+
+// PublishWith is Publish with an explicit policy for the minimum build.
+func PublishWith(repository, keys string, records []model.Record, options Options) error {
+	dryRun := options.DryRun
 	if err := separateKeys(repository, keys); err != nil {
 		return err
 	}
@@ -182,8 +204,11 @@ func Publish(repository, keys string, records []model.Record, minimum int, dryRu
 	if err != nil {
 		return err
 	}
-	if trusted.Root.Signed.IsExpired(time.Now()) || !trusted.Root.Signed.ConsistentSnapshot {
-		return errors.New("publisher root expired or incompatible")
+	if !trusted.Root.Signed.ConsistentSnapshot {
+		return errors.New("publisher root incompatible")
+	}
+	if trusted.Root.Signed.IsExpired(time.Now()) {
+		return errors.New("publisher root expired: run rotate-root with the offline root key")
 	}
 	p := publisher{repository: repository, keys: keys, root: trusted.Root}
 	targets, err := p.current()
@@ -218,6 +243,16 @@ func Publish(repository, keys string, records []model.Record, minimum int, dryRu
 			return errors.New("multiple release records for one target")
 		}
 		seen[target] = true
+		minimum := options.Minimum
+		prior, published := previous[target]
+		switch {
+		case minimum == InheritMinimum && published:
+			minimum = prior.Minimum
+		case minimum == InheritMinimum:
+			minimum = 0
+		case published && minimum < prior.Minimum && !options.AllowLowerMinimum:
+			return fmt.Errorf("minimum build %d is below the published minimum %d for %s", minimum, prior.Minimum, target)
+		}
 		if err := p.merge(targets.Signed.Targets, record, minimum); err != nil {
 			return err
 		}
@@ -229,15 +264,128 @@ func Publish(repository, keys string, records []model.Record, minimum int, dryRu
 	// A crash before timestamp publication can leave unreachable versioned
 	// objects. Skip those versions without overwriting or pruning anything.
 	for ; version > 0; version++ {
-		_, err := os.Lstat(p.metadataPath(version, metadata.TARGETS))
-		if errors.Is(err, os.ErrNotExist) {
-			return p.commit(version, targets, dryRun)
-		}
+		free, err := p.unused(version)
 		if err != nil {
 			return err
 		}
+		if free {
+			return p.commit(version, targets, dryRun)
+		}
 	}
 	return errors.New("metadata version exhausted")
+}
+
+// unused reports whether no role file of an interrupted publication or
+// upload already occupies version. Versioned objects are never overwritten.
+func (p publisher) unused(version int64) (bool, error) {
+	for _, role := range []string{metadata.TARGETS, metadata.SNAPSHOT} {
+		_, err := os.Lstat(p.metadataPath(version, role))
+		if err == nil {
+			return false, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// RotateRoot signs the next root version with the existing root key, keeping
+// every role key and extending the root's life by a year. Installed games
+// follow the published chain from the root they shipped with, so this also
+// recovers a feed whose root has already expired. The online roles are
+// re-signed in the same call.
+func RotateRoot(repository, keys string, dryRun bool) error {
+	if err := separateKeys(repository, keys); err != nil {
+		return err
+	}
+	lock, err := lockDirectory(repository)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	trustFile := filepath.Join(keys, "root.json")
+	rootData, err := os.ReadFile(trustFile)
+	if err != nil {
+		return err
+	}
+	trusted, err := trustedmetadata.New(rootData)
+	if err != nil {
+		return err
+	}
+	root := trusted.Root
+	if !root.Signed.ConsistentSnapshot {
+		return errors.New("publisher root incompatible")
+	}
+	p := publisher{repository: repository, keys: keys, root: root}
+	targets, err := p.current()
+	if err != nil {
+		return err
+	}
+	published := filepath.Join(repository, "metadata", fmt.Sprintf("%d.root.json", root.Signed.Version+1))
+	data, err := os.ReadFile(published)
+	if err == nil {
+		// An interrupted rotation already published this link. Adopt it only
+		// as a properly signed successor of the root trusted here.
+		if _, err := trusted.UpdateRoot(data); err != nil {
+			return fmt.Errorf("unexpected root already published as %s: %w", filepath.Base(published), err)
+		}
+		p.root = trusted.Root
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	} else {
+		// Installed games walk consecutive numbered roots. Never sign past a
+		// link that the repository does not hold, such as one lost before
+		// an interrupted deployment uploaded it.
+		link := filepath.Join(repository, "metadata", fmt.Sprintf("%d.root.json", root.Signed.Version))
+		if held, err := os.ReadFile(link); err != nil || !bytes.Equal(held, rootData) {
+			return fmt.Errorf("repository lacks the trusted root as %s: restore it from the keys directory before rotating again", filepath.Base(link))
+		}
+		root.Signed.Version++
+		root.Signed.Expires = expiry(365)
+		if data, err = sign(p, metadata.ROOT, root); err != nil {
+			return fmt.Errorf("root rotation needs the offline root key: %w", err)
+		}
+		// The successor must stand alone as a trust anchor for new builds.
+		if _, err := trustedmetadata.New(data); err != nil {
+			return err
+		}
+	}
+	version := targets.Signed.Version + 1
+	for ; ; version++ {
+		free, err := p.unused(version)
+		if err != nil {
+			return err
+		}
+		if free {
+			break
+		}
+	}
+	if dryRun {
+		return p.commit(version, targets, true)
+	}
+	// Publish the chain link before trusting it locally. A crash between the
+	// two writes leaves a root the old anchor can still reach and re-sign.
+	if err := writeAtomic(published, data); err != nil {
+		return err
+	}
+	if err := writeAtomic(trustFile, data); err != nil {
+		return err
+	}
+	return p.commit(version, targets, false)
+}
+
+// RootExpiry returns when the publisher's trusted root stops being accepted.
+func RootExpiry(keys string) (time.Time, error) {
+	data, err := os.ReadFile(filepath.Join(keys, "root.json"))
+	if err != nil {
+		return time.Time{}, err
+	}
+	trusted, err := trustedmetadata.New(data)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return trusted.Root.Signed.Expires, nil
 }
 
 func (p publisher) metadataPath(version int64, role string) string {
@@ -336,20 +484,6 @@ func (p *publisher) merge(targets map[string]*metadata.TargetFiles, record model
 	if len(data) > descriptorLimit {
 		return errors.New("release descriptor too large")
 	}
-	if err := validateArtifact(record.Initial, record.InitialSize, record.InitialSHA256, io.Discard); err != nil {
-		return fmt.Errorf("initial archive: %w", err)
-	}
-	if err := validateArtifact(record.Payload, record.Size, record.SHA256, io.Discard); err != nil {
-		return fmt.Errorf("payload: %w", err)
-	}
-	tmp, err := os.MkdirTemp("", "gdupdater-publish-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	if err := bundle.Extract(record.Payload, filepath.Join(tmp, "game"), r); err != nil {
-		return err
-	}
 	digest, err := hex.DecodeString(record.SHA256)
 	if err != nil {
 		return err
@@ -369,14 +503,41 @@ func (p *publisher) merge(targets map[string]*metadata.TargetFiles, record model
 		if !payload.Equal(*existing) || existing.Custom == nil || json.Unmarshal(*existing.Custom, &original) != nil || original != initial {
 			return errors.New("cannot replace immutable release archives")
 		}
+	}
+	if err := model.VerifyFile(record.Initial, record.InitialSize, record.InitialSHA256, io.Discard); err != nil {
+		return fmt.Errorf("initial archive: %w", err)
+	}
+	if existing := targets[r.Package()]; existing != nil {
+		// A repeated publication stores nothing. Both local archives must
+		// still match their record, but the trial extraction can be skipped.
 		if prior := targets[name]; prior != nil && info.Equal(*prior) {
+			if err := model.VerifyFile(record.Payload, record.Size, record.SHA256, io.Discard); err != nil {
+				return fmt.Errorf("payload: %w", err)
+			}
 			return nil
 		}
+	}
+	tmp, err := p.scratch()
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := bundle.ExtractVerified(context.Background(), record.Payload, filepath.Join(tmp, "game"), r, record.Size, record.SHA256); err != nil {
+		return fmt.Errorf("payload: %w", err)
 	}
 	targets[r.Package()] = payload
 	targets[name] = info
 	p.pending = append(p.pending, object{info: payload, file: record.Payload}, object{info: info, data: data})
 	return nil
+}
+
+// scratch prefers the repository's own volume for the multi-gigabyte trial
+// extraction. The system temporary directory is often memory-backed.
+func (p publisher) scratch() (string, error) {
+	if tmp, err := os.MkdirTemp(p.repository, ".gdupdater-publish-"); err == nil {
+		return tmp, nil
+	}
+	return os.MkdirTemp("", "gdupdater-publish-")
 }
 
 func reference(version int64, data []byte) *metadata.MetaFiles {
@@ -432,39 +593,15 @@ func (obj object) store(repository string) error {
 	dest := targetPath(repository, obj.info)
 	hash := hex.EncodeToString(obj.info.Hashes["sha256"])
 	if _, err := os.Lstat(dest); err == nil {
-		return validateArtifact(dest, obj.info.Length, hash, io.Discard)
+		return model.VerifyFile(dest, obj.info.Length, hash, io.Discard)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return replaceFile(dest, func(w io.Writer) error {
 		if obj.file != "" {
-			return validateArtifact(obj.file, obj.info.Length, hash, w)
+			return model.VerifyFile(obj.file, obj.info.Length, hash, w)
 		}
 		_, err := w.Write(obj.data)
 		return err
 	})
-}
-
-func validateArtifact(name string, size int64, digest string, w io.Writer) error {
-	info, err := os.Lstat(name)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() != size || size <= 0 || size > model.MaxPackage {
-		return errors.New("invalid artifact type or size")
-	}
-	f, err := os.Open(name)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(w, hash), io.LimitReader(f, size+1))
-	if err != nil {
-		return err
-	}
-	if n != size || hex.EncodeToString(hash.Sum(nil)) != digest {
-		return errors.New("artifact length or SHA-256 mismatch")
-	}
-	return nil
 }

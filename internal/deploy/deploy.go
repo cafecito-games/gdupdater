@@ -15,14 +15,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/feed"
-	"golang.org/x/sys/unix"
+	"github.com/cafecito-games/gdupdater/internal/model"
 )
 
 const timestamp = "metadata/timestamp.json"
@@ -38,16 +38,14 @@ type Options struct {
 	Expected   string
 }
 
-func lock(dir string) (*os.File, error) {
-	f, err := os.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		f.Close()
+// The publisher takes this same lease on the repository, so a deployment
+// never copies a publication that is still being written.
+func lock(dir string) (io.Closer, error) {
+	held, err := feed.Lock(dir)
+	if model.Code(err) == "busy" {
 		return nil, fmt.Errorf("repository or webroot busy: %w", err)
 	}
-	return f, nil
+	return held, err
 }
 
 func digest(data []byte) string {
@@ -72,9 +70,7 @@ func current(root *os.Root) (string, error) {
 func Run(ctx context.Context, o Options) error { return deploy(ctx, o, nil) }
 
 func deploy(ctx context.Context, o Options, afterWrite func(string) error) error {
-	u, err := url.Parse(o.Origin)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" ||
-		u.Fragment != "" || !strings.HasSuffix(o.Origin, "/") {
+	if model.ValidateFeed(o.Origin) != nil {
 		return errors.New("expected an HTTPS distribution URL ending in /")
 	}
 	if o.Expected != "empty" {
@@ -143,6 +139,7 @@ func deploy(ctx context.Context, o Options, afterWrite func(string) error) error
 	if plan.objects[len(plan.objects)-1].hash != next {
 		return errors.New("source timestamp changed during verification")
 	}
+	deployed := map[string]object{}
 	if base != "empty" && base != next {
 		prior, err := inspect(dst, o.Root, o.Origin)
 		if err != nil {
@@ -150,6 +147,20 @@ func deploy(ctx context.Context, o Options, afterWrite func(string) error) error
 		}
 		if err := plan.advances(prior); err != nil {
 			return err
+		}
+		for _, obj := range prior.objects {
+			deployed[obj.name] = obj
+		}
+	}
+	swept := map[string]bool{}
+	for _, obj := range plan.objects {
+		dir := path.Dir(obj.name)
+		if swept[dir] {
+			continue
+		}
+		swept[dir] = true
+		if err := sweep(dst, dir); err != nil {
+			return fmt.Errorf("remove interrupted writes in %s: %w", dir, err)
 		}
 	}
 	if base != next {
@@ -164,7 +175,7 @@ func deploy(ctx context.Context, o Options, afterWrite func(string) error) error
 					return errors.New("proposed metadata expired during publication")
 				}
 			}
-			written, err := put(src, dst, obj, base)
+			written, err := put(ctx, src, dst, obj, base, deployed)
 			if err != nil {
 				return fmt.Errorf("publish %s: %w", obj.name, err)
 			}

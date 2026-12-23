@@ -15,6 +15,12 @@ Only a confirmed trial changes this selection. On a failed trial the
 supervisor tries the old build once. If the restored build also fails, it
 stops. The event and reason are recorded in `game/state/transaction.json`.
 
+A confirmed update keeps two directories in `game/versions/`, the current
+build and the one it replaced. Older builds are removed at that point.
+After a failed trial the supervisor restores the previous build and then
+removes the failed candidate's directory. Do not expect to find a build
+older than the previous one during manual recovery.
+
 If the selector itself was lost, inspect `game/previous.json` and the
 retained version's `release.json`. Check schema, game ID, channel, target,
 build and entry point against a trusted copy. Verify the *entire* retained
@@ -40,9 +46,12 @@ the app, including any unresponsive instance, before moving files.
    after verifying that path contains no aliases or symbolic links.
 2. Inspect `transaction.json`. Look under
    `attempts/<transaction-id>/previous/` for the retained app. Check the
-   actual bundle at each path. Before an exchange or after a restore, the
-   folder called `previous` can contain the failed candidate. Never repeat
-   an exchange solely because the journal said it was in progress.
+   actual bundle at each path. Before an exchange, or when a restore was
+   interrupted, the folder called `previous` can contain the failed
+   candidate. A completed restore removes the failed candidate, and a
+   confirmed update removes every attempt older than the current one, so
+   only the build before the current one is retained. Never repeat an
+   exchange solely because the journal said it was in progress.
 3. Compare `Contents/Resources/gdupdater/release.json` and the app identity
    to a trusted record for the journal's previous build. Verify the bundle
    identifier, Developer ID team, seal and ticket before moving it. Preserve

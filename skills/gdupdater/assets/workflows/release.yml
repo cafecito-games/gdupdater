@@ -14,9 +14,12 @@ on:
         description: Display version. Defaults to config/version in project.godot.
         type: string
       minimum_build:
-        description: Oldest build still allowed to play. Players below it see the update as required.
+        description: Oldest build still allowed to play. Players below it see the update as required. Leave empty to keep the published minimum.
         type: string
-        default: '0'
+      allow_lower_minimum:
+        description: Let minimum_build go below the minimum already published for a target.
+        type: boolean
+        default: false
       notes:
         description: Plain-text release notes shown in game (up to 8 KiB).
         type: string
@@ -63,8 +66,9 @@ jobs:
             echo "::error::Build must be a whole number from 1 through 2147483647."
             exit 1
           fi
-          if [[ ! "$MINIMUM_BUILD" =~ ^(0|[1-9][0-9]{0,9})$ ]] || ((MINIMUM_BUILD > BUILD)); then
-            echo "::error::Minimum build must be a whole number no higher than the build."
+          if [[ -n "$MINIMUM_BUILD" ]] &&
+            { [[ ! "$MINIMUM_BUILD" =~ ^(0|[1-9][0-9]{0,9})$ ]] || ((MINIMUM_BUILD > BUILD)); }; then
+            echo "::error::Minimum build must be empty or a whole number no higher than the build."
             exit 1
           fi
           if [[ -z "$VERSION" ]]; then
@@ -195,8 +199,28 @@ jobs:
       - name: Read the feed URL from the release configuration
         run: |
           set -euo pipefail
-          feed_url=$(sed -n 's/^feed = "\(.*\)"$/\1/p' "$RELEASE_CONFIG")
-          [[ "$feed_url" == https://*/ ]]
+          # Every channel has a feed key, so read only this channel's table.
+          feed_url=$(awk -v table="[channels.$CHANNEL]" '
+            /^[[:space:]]*\[/ {
+              header = $0
+              gsub(/[[:space:]]/, "", header)
+              selected = header == table
+              next
+            }
+            selected && /^[[:space:]]*feed[[:space:]]*=[[:space:]]*"/ {
+              sub(/^[[:space:]]*feed[[:space:]]*=[[:space:]]*"/, "")
+              sub(/"[[:space:]]*(#.*)?$/, "")
+              print
+            }
+          ' "$RELEASE_CONFIG")
+          if [[ "$(grep -c . <<<"$feed_url" || true)" != 1 ]]; then
+            echo "::error::Expected exactly one feed = \"…\" line under [channels.$CHANNEL] in $RELEASE_CONFIG."
+            exit 1
+          fi
+          if [[ "$feed_url" != https://*/ ]]; then
+            echo "::error::The $CHANNEL feed URL in $RELEASE_CONFIG must start with https:// and end in a slash."
+            exit 1
+          fi
           echo "FEED_URL=$feed_url" >> "$GITHUB_ENV"
 
       - name: Fetch the live feed
@@ -215,27 +239,45 @@ jobs:
       - name: Check the publication without writing
         env:
           MINIMUM_BUILD: ${{ inputs.minimum_build }}
+          ALLOW_LOWER_MINIMUM: ${{ inputs.allow_lower_minimum }}
         run: |
           set -euo pipefail
           inputs=()
           for packages in "$RUNNER_TEMP"/packages/*/; do
             inputs+=(--input "${packages%/}")
           done
+          # Without the flag the publisher keeps each target's published minimum.
+          minimum=()
+          if [[ -n "$MINIMUM_BUILD" ]]; then
+            minimum=(--minimum-build "$MINIMUM_BUILD")
+          fi
+          if [[ "$ALLOW_LOWER_MINIMUM" == true ]]; then
+            minimum+=(--allow-lower-minimum)
+          fi
           "$GDUPDATER" publish --repository "$RUNNER_TEMP/feed" --keys "$RUNNER_TEMP/keys" \
-            "${inputs[@]}" --minimum-build "$MINIMUM_BUILD" --dry-run
+            "${inputs[@]}" "${minimum[@]}" --dry-run
 
       - name: Sign and publish into the fetched feed
         if: ${{ !inputs.dry_run }}
         env:
           MINIMUM_BUILD: ${{ inputs.minimum_build }}
+          ALLOW_LOWER_MINIMUM: ${{ inputs.allow_lower_minimum }}
         run: |
           set -euo pipefail
           inputs=()
           for packages in "$RUNNER_TEMP"/packages/*/; do
             inputs+=(--input "${packages%/}")
           done
+          # Without the flag the publisher keeps each target's published minimum.
+          minimum=()
+          if [[ -n "$MINIMUM_BUILD" ]]; then
+            minimum=(--minimum-build "$MINIMUM_BUILD")
+          fi
+          if [[ "$ALLOW_LOWER_MINIMUM" == true ]]; then
+            minimum+=(--allow-lower-minimum)
+          fi
           "$GDUPDATER" publish --repository "$RUNNER_TEMP/feed" --keys "$RUNNER_TEMP/keys" \
-            "${inputs[@]}" --minimum-build "$MINIMUM_BUILD"
+            "${inputs[@]}" "${minimum[@]}"
           "$GDUPDATER" verify --repository "$RUNNER_TEMP/feed" --root "$TRUSTED_ROOT"
 
       - name: Remove the signing keys

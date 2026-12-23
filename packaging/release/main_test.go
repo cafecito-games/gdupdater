@@ -46,7 +46,7 @@ func TestNextRefusesAmbiguousInputs(t *testing.T) {
 
 func sources() map[string]string {
 	return map[string]string{
-		"internal/model/model.go":          "const (\n\tVersion = \"0.1.0-dev\"\n)\n",
+		"internal/model/model.go":          "var Version = \"0.1.0-dev\"\n",
 		"addons/gdupdater/game_updater.gd": "const _VERSION: String = \"0.1.0-dev\"\r\n",
 		"addons/gdupdater/plugin.cfg":      "[plugin]\nversion=\"0.1.0-dev\"\n",
 		"packaging/gpm-package.toml":       "[package]\nversion = \"0.1.0-dev\"\n# 0.1.0-dev\n",

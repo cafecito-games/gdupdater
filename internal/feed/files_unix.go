@@ -6,6 +6,7 @@
 package feed
 
 import (
+	"io"
 	"os"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
@@ -23,3 +24,7 @@ func lockDirectory(dir string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// Lock takes the exclusive single-writer lease on a repository or cache
+// directory. A second holder fails immediately with the busy code.
+func Lock(dir string) (io.Closer, error) { return lockDirectory(dir) }

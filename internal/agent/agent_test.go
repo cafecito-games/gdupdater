@@ -6,7 +6,10 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,5 +148,76 @@ func TestProtocolBoundaries(t *testing.T) {
 	q.Channel = "stable"
 	if _, err := s.hello(q); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Drive the request loop the way the game does, over a pair of pipes.
+func TestRequestLoop(t *testing.T) {
+	s := installed(t)
+	requests, input := io.Pipe()
+	output, replies := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := s.serve(requests, replies)
+		replies.Close()
+		done <- err
+	}()
+	lines := bufio.NewScanner(output)
+	exchange := func(id, op string) map[string]any {
+		t.Helper()
+		q := request{V: 1, ID: id, Op: op}
+		if op == "hello" {
+			q.GameID, q.Channel, q.Target, q.Build, q.Capabilities = s.current.GameID, s.current.Channel, s.current.Target, s.current.Build, []string{"trial-v1"}
+		}
+		data, err := json.Marshal(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := input.Write(append(data, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		if !lines.Scan() {
+			t.Fatalf("no reply to %s", op)
+		}
+		var reply map[string]any
+		if err := json.Unmarshal(lines.Bytes(), &reply); err != nil || reply["id"] != id {
+			t.Fatalf("reply to %s: %s", op, lines.Bytes())
+		}
+		return reply
+	}
+	if reply := exchange("1", "hello"); reply["event"] != "hello" || reply["helper_version"] != model.Version {
+		t.Fatalf("handshake: %v", reply)
+	}
+	if reply := exchange("2", "cancel"); reply["event"] != "cancel_ack" {
+		t.Fatalf("idle cancel: %v", reply)
+	}
+	for id, op := range map[string]string{"3": "download", "4": "install_and_restart"} {
+		if reply := exchange(id, op); reply["code"] != "busy" || reply["retryable"] != true {
+			t.Fatalf("%s without a selected release: %v", op, reply)
+		}
+	}
+	if reply := exchange("5", "restart_everything"); reply["code"] != "incompatible" || reply["retryable"] != false {
+		t.Fatalf("unknown operation: %v", reply)
+	}
+	// A repeated identifier ends the session instead of being answered twice.
+	data, _ := json.Marshal(request{V: 1, ID: "5", Op: "check"})
+	if _, err := input.Write(append(data, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if model.Code(err) != "busy" {
+			t.Fatalf("duplicate identifier: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("session survived a duplicate identifier")
+	}
+	input.Close()
+	// A trial accepts nothing but its own confirmation.
+	s.tx.Phase = "trial"
+	for _, op := range []string{"check", "download", "install_and_restart"} {
+		if _, err := s.handle(t.Context(), op, nil); model.Code(err) != "busy" {
+			t.Fatalf("%s during trial: %v", op, err)
+		}
 	}
 }

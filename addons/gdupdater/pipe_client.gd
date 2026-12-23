@@ -99,8 +99,11 @@ func _receive(chunk: PackedByteArray) -> void:
 			fields[key] = parsed[key]
 		message.emit(fields)
 		start = end + 1
+		# A handler closed the pipe. Anything buffered after its frame belongs
+		# to a helper nobody is listening to any more.
 		if _pipe == null:
-			break
+			_partial.clear()
+			return
 		end = _partial.find(10, start)
 	_partial = _partial.slice(start)
 	if _partial.size() >= _MAX_LINE:

@@ -253,10 +253,36 @@ func (s *session) supervise() error {
 			}
 			_ = os.Remove(s.receipt())
 			_ = os.Remove(s.archive())
-			_ = os.Remove(filepath.Join(s.state, "staged.json"))
+			_ = os.Remove(s.stagedStamp())
+			// The confirmed game waits only briefly for the lease. Hand it
+			// over before deleting whole applications.
+			stale := s.staleAttempts()
+			_ = s.lease.Close()
+			s.lease = nil
+			for _, attempt := range stale {
+				_ = os.RemoveAll(attempt)
+			}
 			return nil
 		}
 	}
+}
+
+// staleAttempts lists every attempt except the one this supervisor just
+// confirmed, which holds the replaced app. Each older attempt holds a whole
+// application. List them under the lease: a later update adds its own.
+func (s *session) staleAttempts() []string {
+	attempts := filepath.Join(s.state, "attempts")
+	entries, err := os.ReadDir(attempts)
+	if err != nil {
+		return nil
+	}
+	var stale []string
+	for _, entry := range entries {
+		if entry.Name() != s.tx.ID {
+			stale = append(stale, filepath.Join(attempts, entry.Name()))
+		}
+	}
+	return stale
 }
 
 // open -W supervises LaunchServices; its PID is not the game's PID. Bind
@@ -297,6 +323,9 @@ func (s *session) restoreApp(reason, previous string) error {
 	if err := s.save("failed"); err != nil {
 		return err
 	}
+	// The verified previous app is installed again. What remains in this
+	// attempt is the stopped candidate, which is never offered again.
+	_ = os.RemoveAll(filepath.Join(s.state, "attempts", s.tx.ID))
 	if err := appProcess(s.game, s.current, 0); err != nil {
 		return err
 	}

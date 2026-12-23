@@ -30,11 +30,10 @@ func run(arguments: PackedStringArray) -> void:
 	_arguments = arguments
 	var platform: String = OS.get_name().to_lower()
 	_host = platform + "-" + Engine.get_architecture_name()
-	var config: ConfigFile = ConfigFile.new()
-	if config.load("res://addons/gdupdater/plugin.cfg") != OK:
+	_version = plugin_version()
+	if _version.is_empty():
 		_finish({}, "Missing plugin.cfg. Reinstall the complete GDUpdater addon.")
 		return
-	_version = str(config.get_value("plugin", "version"))
 	var path: String = "res://addons/gdupdater/bin/" + _host + "/gdupdater"
 	if OS.get_name() == "Windows":
 		path += ".exe"
@@ -113,6 +112,14 @@ func _finish(result: Dictionary[String, Variant], problem: String) -> void:
 	set_process(false)
 	finished.emit(not _probing, result, problem)
 	queue_free()
+
+
+## Return the installed addon version, or an empty string without a readable plugin.cfg.
+static func plugin_version() -> String:
+	var config: ConfigFile = ConfigFile.new()
+	if config.load("res://addons/gdupdater/plugin.cfg") != OK:
+		return ""
+	return str(config.get_value("plugin", "version", ""))
 
 
 ## Render a copyable wrapper invocation for the project directory, never for execution.

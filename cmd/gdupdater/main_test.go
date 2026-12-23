@@ -13,6 +13,7 @@ import (
 
 	"github.com/cafecito-games/gdupdater/internal/bundle"
 	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/cafecito-games/gdupdater/internal/testkit"
 )
 
 func must(t *testing.T, err error) {
@@ -67,7 +68,17 @@ func TestSigningDirectory(t *testing.T) {
 	cli(t, 0, "init", "--repository", repo, "--keys", keys)
 	cli(t, 0, "renew", "--repository", repo, "--dry-run")
 	cli(t, 1, "renew", "--repository", repo, "--keys", filepath.Join(base, "missing"), "--dry-run")
+	if renewed := cli(t, 0, "renew", "--repository", repo); renewed["root_expires"] == nil || renewed["root_warning"] != nil {
+		t.Fatalf("root expiry report: %v", renewed)
+	}
+	cli(t, 0, "rotate-root", "--repository", repo, "--keys", keys, "--dry-run")
+	cli(t, 0, "rotate-root", "--repository", repo, "--keys", keys)
+	if _, err := os.Stat(filepath.Join(repo, "metadata", "2.root.json")); err != nil {
+		t.Fatal(err)
+	}
+	cli(t, 0, "renew", "--repository", repo)
 	t.Setenv("GDUPDATER_KEYS_DIR", "")
+	cli(t, 2, "rotate-root", "--repository", repo)
 	cli(t, 2, "renew", "--repository", repo)
 	cli(t, 2, "publish", "--repository", repo, "--input", base)
 }
@@ -100,7 +111,7 @@ func TestStandaloneRelease(t *testing.T) {
 	must(t, model.Write(filepath.Join(build, "release.json"), release))
 	must(t, os.WriteFile(filepath.Join(build, "root.json"), read(t, root), 0644))
 	for _, path := range []string{"Orchard", "game/versions/42/gdupdater-agent", "game/versions/42/orchard"} {
-		must(t, os.WriteFile(filepath.Join(prepared, "Orchard", path), read(t, "/bin/true"), 0755))
+		must(t, os.WriteFile(filepath.Join(prepared, "Orchard", path), testkit.LinuxExecutable(), 0755))
 	}
 	pack := []byte{0, 4, 5, 0xff}
 	must(t, os.WriteFile(filepath.Join(build, "data", "orchard.pck"), pack, 0644))

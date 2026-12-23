@@ -195,15 +195,19 @@ contents out of the environment, project settings, game and repository.
 | init | Create an empty TUF repository and **disposable** Ed25519 keys in separate, empty directories. |
 | prepare | Validate TOML, release inputs, export stamp, executables and root. Copy the export into a new destination. Use --dry-run to validate without writing. |
 | package | Inspect the prepared tree and create initial.tar.gz and payload.tar.gz for Linux or initial.zip and payload.zip for Windows or macOS. Write record.json with lengths and SHA-256 alongside the archives. Optional --notes is plain text up to 8 KiB. |
-| publish | Check the current signatures, package identity and both artifact digests under a writer lock. Repeat --input for distinct targets. --dry-run checks signers without committing. --minimum-build defaults to 0. |
-| renew | Re-sign online roles without a new game build. Accepts --dry-run. |
+| publish | Check the current signatures, package identity and both artifact digests under a writer lock. Repeat --input for distinct targets. --dry-run checks signers without committing. --minimum-build defaults to the minimum already published for that target, or 0 for a new target. A lower minimum is refused without --allow-lower-minimum. Warns when the root expires within 60 days. |
+| renew | Re-sign online roles without a new game build. Accepts --dry-run. Warns when the root expires within 60 days. |
+| rotate-root | Sign the next root version with the existing root key, valid for another 365 days with the same role keys. Needs --repository and a --keys directory that contains `root.key`. Writes `metadata/N.root.json`, replaces `root.json` in the keys directory and re-signs the online roles. Accepts --dry-run. |
 | verify | Use a fresh client, supplied root and either a local repository or an HTTPS base. Verify the current target bytes and extracted identities without launching code. |
 
 Each channel has its own repository and trusted root. A release uses a positive
 build number through 2147483647. Never recycle a number within a game,
 channel and target. A skipped number is fine. A display version may repeat.
 A higher minimum than the installed build marks the candidate as required.
-The minimum may not exceed the candidate. A rollout fix must use a higher
+The minimum may not exceed the candidate. Omit `--minimum-build` to keep the
+minimum already published for each target. Lowering it makes a required
+update optional again, so `publish` refuses a lower value unless
+`--allow-lower-minimum` is also given. A rollout fix must use a higher
 number even if it brings back the contents of an earlier release. To promote
 a preview, approve the tested export and prepare it for the stable identity
 using the stable root and separate signing authorization.
@@ -213,9 +217,10 @@ directory. Retain relative library paths and executable bits. The archive
 limits are 4 GiB compressed, 8 GiB expanded, 4 GiB per file, 32,768 entries,
 1,024 bytes per path and 255 bytes per component. Apart from macOS framework
 links, no links, devices, special modes or path aliases are allowed.
-Allow space for the installed game, a
-complete additional extracted version, the compressed download and retained
-older versions. The publisher retains older versions conservatively.
+Allow space for the installed game, the one retained previous build, a
+complete additional extracted version and the compressed download. An
+installation removes builds older than the previous one after each
+confirmed update. The feed itself is never pruned.
 
 ## Hosting and trust
 
@@ -227,13 +232,17 @@ versioned metadata and referenced payloads. Never prune on a failed upload.
 
 Serialize all writers to each local and remote repository. Fetch and verify
 the current state. Remember the remote timestamp's generation or ETag.
-Upload immutable target objects first, then all numbered metadata, and check
-their bytes. Publish `metadata/timestamp.json` last using a conditional
+Upload immutable target objects first, then all numbered metadata with each
+`N.targets.json` ahead of its `N.snapshot.json`, and check their bytes. The
+publisher skips a version whose targets metadata already exists, so an
+upload interrupted in that order can be repeated from the latest state. Publish `metadata/timestamp.json` last using a conditional
 write against the original generation. If a concurrent publisher won,
 discard the proposed timestamp and rebuild from the latest state. Use long
 immutable cache lifetimes for numbered and content-addressed objects and
-revalidate the timestamp on every request. Verify through the public URL
-before changing website links. Keep the previous known-good release available.
+revalidate the timestamp on every request. Serve HTTP Range requests on
+targets so an interrupted player download can resume. Verify through the
+public URL before changing website links. Keep the previous known-good
+release available.
 
 ```sh
 "$cli" renew --repository "$work/repository" --keys "$work/private"
@@ -245,17 +254,40 @@ The disposable signer uses separate owner-only 32-byte seed files for
 root, targets, snapshot and timestamp. The root lasts 365 days. Online
 roles expire in 30 days, 7 days and 24 hours respectively. Schedule renewal
 well before timestamp expiry even without a release, and alert on failed
-public verification. Keep the root signing key offline. The CLI needs only
-the trusted public root and the three online role keys after initialization.
+public verification. Keep the root signing key offline. Publishing and
+renewal need only the trusted public root and the three online role keys.
 The local signer currently supports one Ed25519 key per role.
 
-For production use an independently reviewed TUF provisioning process with
-offline backups, split authority and audited signer access. Protect each
-channel independently. A root rotation needs sequential, consecutively
-numbered roots satisfying the previous and new thresholds. Publish each
-intermediate root permanently, replace the publisher's trusted public root
-and verify with an older client. Revoke a lost online key through a new root
-and re-sign affected roles. Loss of the offline root threshold requires a
-new trusted first installation. Never bootstrap trust from an unknown feed.
-The current CLI exercises client rotation in tests and has no production
-root ceremony or hardware signer integration.
+### Root renewal
+
+`publish`, `renew` and `rotate-root` report `root_expires` and warn once the
+root expires within 60 days.
+Renew it before then in an offline ceremony, on the system that holds
+`root.key`, with a verified copy of the live repository.
+
+```sh
+"$cli" rotate-root --repository "$work/repository" --keys "$work/private" --dry-run
+"$cli" rotate-root --repository "$work/repository" --keys "$work/private"
+"$cli" verify --repository "$work/repository" --root "$work/private/root.json"
+```
+
+`rotate-root` signs the next root version with the existing root key. The
+new root expires 365 days later and names the same role keys. The command
+publishes it as `metadata/N.root.json`, replaces `root.json` in the keys
+directory and re-signs the online roles. Deploy the repository like any
+other publication. Installed games follow the numbered roots from the one
+they shipped with, so keep every `metadata/N.root.json` public permanently.
+Give the new `root.json` to every publisher and CI checkout that kept a
+copy of the old one, and use it to prepare later builds. Verify the
+deployed feed once with the previous `root.json` to prove that an older
+client still reaches the new root.
+
+`rotate-root` extends the life of the existing keys. It cannot introduce
+new keys, change thresholds or sign with a hardware token. Replacing a
+lost or exposed online key, or moving to different root keys, needs
+sequential, consecutively numbered roots that satisfy both the previous
+and the new thresholds, which the CLI does not produce. For production use
+an independently reviewed TUF provisioning process with offline backups,
+split authority and audited signer access. Protect each channel
+independently. Loss of the offline root threshold requires a new trusted
+first installation. Never bootstrap trust from an unknown feed.

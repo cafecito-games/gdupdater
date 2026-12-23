@@ -161,8 +161,12 @@ key files into the keys directory.
 
 Tell the developer about these limits when handing over the commands.
 
-- The root expires after 365 days and the CLI has no rotation ceremony yet.
-  A lost root key means every player reinstalls.
+- The root expires after 365 days. `publish` and `renew` warn
+  from 60 days before that date. The developer then renews it offline with
+  `gdupdater rotate-root`, as described under
+  [root renewal](#root-renewal). An expired root stops every update.
+- `rotate-root` keeps the existing keys. Changing to new keys or a hardware
+  signer is not supported, so a lost root key means every player reinstalls.
 - The CLI's signer keeps one unencrypted key per role. A studio with
   stricter needs should review the
   [trust guidance](https://github.com/cafecito-games/gdupdater/blob/main/docs/publishing.md#hosting-and-trust)
@@ -171,3 +175,32 @@ Tell the developer about these limits when handing over the commands.
 To try `prepare --dry-run` before the developer has created the real root,
 run `init` yourself in a temporary directory, pass its `root.json` with
 `--root` and delete the directory afterwards. Never commit that root.
+
+### Root renewal
+
+This is the developer's work, because it needs `root.key`. Hand over these
+commands. They run on the system that holds the offline keys directory,
+against a fresh copy of the live feed. With the S3 workflow, export the same
+`FEED_S3_*` variables, bucket credentials and `FEED_URL` that CI uses.
+`feed.sh fetch` and `push` need the AWS CLI, `jq`, `curl` and GNU coreutils,
+so use Linux or a Linux container. `fetch` needs two directories that do
+not exist yet.
+
+```sh
+release/feed.sh fetch ~/mygame-feed/live ~/mygame-feed/live-state
+./addons/gdupdater/gdupdater rotate-root \
+  --repository ~/mygame-feed/live --keys ~/mygame-feed/private --dry-run
+./addons/gdupdater/gdupdater rotate-root \
+  --repository ~/mygame-feed/live --keys ~/mygame-feed/private
+release/feed.sh push ~/mygame-feed/live ~/mygame-feed/live-state
+cp ~/mygame-feed/private/root.json release/stable/root.json
+```
+
+`rotate-root` signs the next root version with the existing root key for
+another 365 days, writes `metadata/N.root.json`, replaces `root.json` in the
+keys directory and re-signs the online roles. Run it while no release or
+renewal workflow is in progress, since `push` refuses to switch a feed
+that changed after `fetch`. Commit the new `release/stable/root.json`
+afterwards. The publisher in CI refuses an expired root, and later builds
+should embed the new one. Installed games reach it through the numbered
+roots, which stay in the feed permanently.

@@ -81,8 +81,77 @@ jobs:
     with:
       release_version: ${{ needs.plan.outputs.version }}
 
+  # The Linux job cross-compiles every tool. Start the Windows and macOS
+  # builds on their own platforms before anything is published.
+  released-tools:
+    name: Run released ${{ matrix.target }} tools
+    needs: [plan, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x86_64
+            runner: windows-2025
+            extension: .exe
+            tools: gdupdater gdupdater-agent gdupdater-boot
+          - target: macos-arm64
+            runner: macos-15
+            extension: ''
+            tools: gdupdater gdupdater-agent
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      EXTENSION: ${{ matrix.extension }}
+      TOOLS: ${{ matrix.tools }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gdupdater-${{ github.sha }}
+          path: dist
+      - name: Check the reported version and target of each tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "dist/$VERSION"
+          standalone="gdupdater-$VERSION-$TARGET$EXTENSION"
+          manual="gdupdater-$VERSION-manual.zip"
+          awk -v first="$standalone" -v second="$manual" '$2 == first || $2 == second' SHA256SUMS > tested.sums
+          [[ $(wc -l < tested.sums) -eq 2 ]]
+          if command -v sha256sum > /dev/null; then
+            sha256sum --check tested.sums
+          else
+            shasum -a 256 --check tested.sums
+          fi
+          unzip -q "$manual" -d manual
+          chmod +x "$standalone"
+          report() {
+            local output
+            output=$("$1" version --json | tr -d '\r')
+            echo "$1: $output"
+            if ! jq --exit-status --arg version "$VERSION" --arg target "$TARGET" "$2" <<< "$output" > /dev/null; then
+              echo "::error::$1 does not report $VERSION for $TARGET"
+              exit 1
+            fi
+          }
+          # jq expands these variables, not the shell.
+          # shellcheck disable=SC2016
+          helper='.version == $version and .target == $target'
+          report "./$standalone" "$helper and .host == \$target"
+          for tool in $TOOLS; do
+            path="manual/addons/gdupdater/bin/$TARGET/$tool$EXTENSION"
+            if [[ $tool == gdupdater ]]; then
+              cmp "$path" "$standalone"
+            fi
+            report "$path" "$helper"
+          done
+          echo "Ran $TOOLS for v$VERSION on $TARGET." >> "$GITHUB_STEP_SUMMARY"
+
   publish:
-    needs: [plan, linux, windows, macos]
+    needs: [plan, linux, windows, macos, released-tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

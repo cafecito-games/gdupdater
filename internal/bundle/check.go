@@ -55,6 +55,27 @@ func checkFile(path string, limit int64) error {
 	return nil
 }
 
+// readFile returns the contents of a regular, non-empty file of at most
+// limit bytes. The bound holds even if the file grows after it is checked.
+func readFile(path string, limit int64) ([]byte, error) {
+	if err := checkFile(path, limit); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("file grew beyond %d bytes at %q", limit, path)
+	}
+	return data, nil
+}
+
 // Inspect only fixed-size ELF and PE headers. Never execute packaged code or
 // allocate buffers based on lengths declared in the executable.
 func executable(path, target, publisher string) error {
@@ -118,20 +139,9 @@ func guiPE(file io.ReaderAt) bool {
 
 func readRoot(path string) (data []byte, err error) {
 	const maxRoot = 512000 // Match go-tuf's RootMaxLength.
-	if err := checkFile(path, maxRoot); err != nil {
-		return nil, err
-	}
-	f, err := os.Open(path)
+	data, err = readFile(path, maxRoot)
 	if err != nil {
 		return nil, err
-	}
-	defer f.Close()
-	data, err = io.ReadAll(io.LimitReader(f, maxRoot+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxRoot {
-		return nil, errors.New("trusted root too large")
 	}
 	// Some invalid JSON shapes (null role values) can cause the upstream
 	// metadata decoder to panic. A malformed root never validates.

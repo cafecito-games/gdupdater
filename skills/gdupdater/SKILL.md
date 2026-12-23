@@ -1,6 +1,6 @@
 ---
 name: gdupdater
-description: Add GDUpdater's signed in-game updates to a Godot 4 desktop game and ship them from GitHub Actions. Use when installing or configuring the gdupdater addon, wiring the GameUpdater autoload or its signals, choosing which export presets update themselves, writing the release TOML, running gdupdater prepare, package, publish, renew or verify, adding a release or feed renewal workflow, storing feed signing keys as CI secrets, or debugging an expired, untrusted or rolled-back update.
+description: Add GDUpdater's signed in-game updates to a Godot 4 desktop game and ship them from GitHub Actions. Use when installing or configuring the gdupdater addon, wiring the GameUpdater autoload or its signals, choosing which export presets update themselves, writing the release TOML, running gdupdater prepare, package, publish, renew, rotate-root or verify, adding a release or feed renewal workflow, storing feed signing keys as CI secrets, or debugging an expired, untrusted or rolled-back update.
 ---
 
 # GDUpdater for Godot games
@@ -27,7 +27,9 @@ starting it.
 | 3. Describe the release and create its trust root | [Project setup](references/project-setup.md#release-configuration) | `gdupdater prepare --dry-run` accepts a fresh export |
 | 4. Ship from GitHub Actions | [GitHub Actions](references/github-actions.md) | A `dry_run` release passes and the renewal workflow has run once |
 
-For a task outside these steps, such as macOS signing, root rotation or
+Renewing the root before its yearly expiry is covered under
+[root renewal](references/project-setup.md#root-renewal). For a task outside
+these steps, such as macOS signing, changing to new signing keys or
 recovering a broken installation, use the
 [GDUpdater documentation](https://github.com/cafecito-games/gdupdater/tree/main/docs).
 
@@ -40,6 +42,8 @@ everything else first and list them at the end.
   yourself only for a disposable test feed. Production keys created in an
   agent session pass through its working directory and transcript.
 - **Store secrets and bucket credentials** in the GitHub environment.
+- **Renew the root every year.** `gdupdater rotate-root` needs the offline
+  `root.key`. The CLI warns from 60 days before the root expires.
 - **Open the project in the Godot editor once** to check the placement of
   the update controls.
 
@@ -56,11 +60,17 @@ leave the `gpm add` command for the developer.
   that exits before `confirm_startup()` is rolled back. Calling it early
   turns off the protection. Calling it behind a login or a network request
   rolls back healthy builds when the player is offline.
+- **Confirm before checking.** On the first launch of a new build every
+  other call fails with `busy` until startup is confirmed. Start the first
+  check from `startup_confirmed`.
 - **Quit only on `handoff_ready`.** Quitting straight after
   `install_and_restart()` can end the game before the switch is armed.
 - **A build number is used once.** It must rise with every release on a
   channel, including a fix that restores older content. The display version
   may repeat.
+- **The minimum build is sticky.** `publish` without `--minimum-build` keeps
+  the minimum already published for each target. It refuses a lower value
+  unless `--allow-lower-minimum` is given.
 - **The feed URL is permanent.** It is embedded in every build with a
   trailing slash. Changing it strands installed players.
 - **The feed expires without renewal.** The signed timestamp lasts 24 hours.

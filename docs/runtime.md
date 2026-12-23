@@ -44,7 +44,7 @@ points. Background operations complete through main-thread signals.
 | `get_build() -> int` | Get the local build number, or 0 while disabled. |
 | `confirm_startup() -> void` | Call once after essential resources, extensions and the first usable frame. Idempotent and independent of login and network availability. |
 | `check_for_updates() -> void` | Refresh signed metadata and select a candidate. |
-| `download() -> void` | Download and stage the selected build. |
+| `download() -> void` | Download and stage the selected build. Continues an interrupted download where it stopped. |
 | `cancel() -> void` | Cancel a check or download. An armed switch continues. |
 | `install_and_restart() -> void` | Authorize the switch. Save and block new sessions before calling. Quit only on handoff_ready. |
 | `get_state() -> State` | Read DISABLED, IDLE, CHECKING, AVAILABLE, DOWNLOADING, VERIFYING, READY or HANDOFF. |
@@ -61,8 +61,24 @@ points. Background operations complete through main-thread signals.
 | `update_ready(release: GDUpdateRelease)` | Offer restart or keep playing. A future check can reuse this download. |
 | `handoff_ready` | The journal is armed. The game should quit itself. |
 | `recovered(failed_build: int, restored_build: int)` | Acknowledge the rollback in the game's UI. |
-| `cancelled` | A check or download was cancelled. |
+| `cancelled` | A check or download was cancelled. The state and the selected release are what they were before that operation. |
 | `failed(problem: GDUpdateError)` | Display a localized message and offer suitable recovery. |
+
+The first launch of a newly installed build is a trial. Until that launch
+is confirmed, the helper answers every operation except `confirm_startup()`
+with `busy`. Call `confirm_startup()` first and start the first check from
+`startup_confirmed`. A confirmation requested while another request is in
+flight is still delivered when that request ends, even if it fails.
+
+`failed` reports a request the game made. When the helper stops while
+nothing is pending, the state returns to IDLE without a failure and the
+next request starts a new helper.
+
+A download has no overall time limit. It fails when no data arrives for 60
+seconds. An interrupted download keeps its partial file, and the next
+`download()` asks the host for the remaining bytes with an HTTP Range
+request. If the host ignores the range, the download starts over. Either
+way the complete package is verified against its signed length and digest.
 
 `GDUpdateRelease` contains `build: int`, `version: String`, `channel: String`,
 `size_bytes: int`, `required: bool` and `notes: String`. Render notes as
@@ -75,7 +91,7 @@ release during an active session. Recheck the safe point before authorizing.
 | Code | Suggested action |
 | --- | --- |
 | disabled | Hide update controls. |
-| busy | Finish the existing operation or close another instance. |
+| busy | Finish the existing operation, confirm startup or close another instance. |
 | offline | Keep playing and retry later. |
 | untrusted | Discard the candidate. Check the publisher's feed. |
 | expired | Check system time and ask the publisher to renew metadata. |

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   trial:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     env:
       GOTOOLCHAIN: local
@@ -42,24 +42,28 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $tools = Get-Content -Raw tests/tools.lock | ConvertFrom-StringData
           Set-Location $env:RUNNER_TEMP
           function Get-CheckedAsset($url, $file, $expected) {
             curl.exe --fail --silent --show-error --location --retry 3 --output $file $url
             if ($LASTEXITCODE) { throw "Cannot fetch $file" }
+            if ($expected -notmatch '^([0-9a-f]{64}|[0-9a-f]{128})$') { throw "No pinned checksum for $file" }
             $algorithm = if ($expected.Length -eq 128) { 'SHA512' } else { 'SHA256' }
             if ((Get-FileHash $file -Algorithm $algorithm).Hash -ne $expected) {
               throw "Checksum mismatch for $file"
             }
           }
-          $stock = 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable'
-          Get-CheckedAsset "$($stock)_win64.exe.zip" editor.zip 83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993
-          Get-CheckedAsset "$($stock)_export_templates.tpz" templates.zip ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079
-          Get-CheckedAsset 'https://github.com/cafecito-games/gdkit/releases/download/v0.17.0/gdkit_0.17.0_Windows_x86_64.zip' gdkit.zip 6c9efb9f5393d2ab6714e97b1ea3136641a42323db915477098c3d144a3242c2
-          Get-CheckedAsset 'https://github.com/go-task/task/releases/download/v3.54.0/task_windows_amd64.zip' task.zip 837f42f71899ea41d07a47acc81d4d6ea80cb41c68292345f915c656473efcb7
+          $godot = $tools.GODOT_VERSION
+          $gdkit = $tools.GDKIT_VERSION
+          $stock = "https://github.com/godotengine/godot/releases/download/$godot-stable/Godot_v$godot-stable"
+          Get-CheckedAsset "$($stock)_win64.exe.zip" editor.zip $tools.GODOT_WINDOWS_X86_64_SHA512
+          Get-CheckedAsset "$($stock)_export_templates.tpz" templates.zip $tools.GODOT_EXPORT_TEMPLATES_SHA512
+          Get-CheckedAsset "https://github.com/cafecito-games/gdkit/releases/download/v$gdkit/gdkit_$($gdkit)_Windows_x86_64.zip" gdkit.zip $tools.GDKIT_WINDOWS_X86_64_SHA256
+          Get-CheckedAsset "https://github.com/go-task/task/releases/download/v$($tools.TASK_VERSION)/task_windows_amd64.zip" task.zip $tools.TASK_WINDOWS_AMD64_SHA256
           Expand-Archive editor.zip editor
           Expand-Archive task.zip task
           Expand-Archive gdkit.zip gdkit
-          $templates = "$env:APPDATA\Godot\export_templates\4.7.2.stable"
+          $templates = "$env:APPDATA\Godot\export_templates\$godot.stable"
           7z e templates.zip "-o$templates" 'templates/windows_release_x86_64.exe' 'templates/version.txt'
           if ($LASTEXITCODE) { throw "Template extraction failed" }
           "GODOT=$((Get-ChildItem editor\*console.exe).FullName)" >> $env:GITHUB_ENV

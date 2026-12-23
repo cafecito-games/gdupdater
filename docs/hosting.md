@@ -13,6 +13,10 @@ for example `/srv/www/orchard/stable`. Use the exact HTTPS URL embedded in
 every release, including the trailing slash. Serve files at their original
 relative paths without redirects or transformations. Disable directory
 listings and access to dotfiles. Return HTTP 404 for missing objects.
+Answer HTTP Range requests on `targets/` with 206 partial content, so that
+an interrupted download continues where it stopped. A host that ignores
+the range and returns the whole object still works. The player then
+downloads the package again from the start.
 Native players need no CORS headers. If a browser application also fetches
 these public files, allow reads from its origin without credentials.
 
@@ -108,8 +112,11 @@ For the example signer, schedule `gdupdater renew` and deployment every
 hour with `gdupdater verify --repository "$FEED_URL" --root "$TRUST_ROOT"`.
 Alert on failed checks or missed renewals. Monitor signed UTC expiry times
 for all roles, leaving time to repair a failed job before the 24-hour
-timestamp expires. Schedule the offline root ceremony well in advance of
-root expiry.
+timestamp expires. `gdupdater publish` and `renew` print a warning
+once the root expires within 60 days. Schedule the offline
+[`gdupdater rotate-root`](publishing.md#root-renewal) ceremony well in
+advance of root expiry, then deploy the repository so the new numbered root
+is public before the old one lapses.
 
 Promote the approved game export from preview to stable by preparing it
 with the stable channel, root, HTTPS URL and a higher stable build. Repeat

@@ -37,6 +37,7 @@ In both workflows:
 | Value | Change to |
 | --- | --- |
 | `RELEASE_CONFIG: release/mygame.toml` | The release TOML path |
+| `CHANNEL` and `TRUSTED_ROOT` | Another channel name and root, if not `stable`. The feed URL is read from `[channels.<CHANNEL>]`. |
 | `environment: feed-stable` and `group: feed-stable` | Keep them equal in both workflows. Rename only for another channel. |
 
 In `release.yml` only:
@@ -44,7 +45,6 @@ In `release.yml` only:
 | Value | Change to |
 | --- | --- |
 | `EXPORTS` | One `target\|preset\|entry point` line per direct-download preset. Never list a store preset. |
-| `CHANNEL` and `TRUSTED_ROOT` | Another channel name and root, if not `stable` |
 
 In `install-tools.sh`, the template list covers Linux and Windows release
 exports. Add template names for other export options the presets use.
@@ -93,7 +93,9 @@ Agents cannot do these. List them in the final report with the commands.
    create one, so a wrong bucket name fails instead of starting a second feed.
 4. **Serve the prefix at the feed URL** without redirects or directory
    listings. The CDN must honor the uploaded `Cache-Control`, revalidate
-   `metadata/timestamp.json` on every request and never cache a 404.
+   `metadata/timestamp.json` on every request and never cache a 404. It
+   should pass HTTP Range requests through, which lets an interrupted
+   player download resume. S3-compatible storage answers them itself.
 5. **Confirm conditional writes.** The provider must support `If-None-Match`
    and `If-Match` on `PutObject`. AWS S3 does. Check the documentation of
    any other provider before the first release.
@@ -101,7 +103,10 @@ Agents cannot do these. List them in the final report with the commands.
 ## How a release runs
 
 Start **Actions → Release** with a build number and, for the first run,
-`dry_run` ticked.
+`dry_run` ticked. Leave `minimum_build` empty to keep the minimum already
+published for each target. The publisher refuses a lower minimum unless
+`allow_lower_minimum` is ticked, because lowering it makes a required
+update optional again.
 
 1. `build` has no secrets. It exports each preset to a fresh directory,
    checks for the export stamp, then runs `prepare` and `package`. The
@@ -109,7 +114,8 @@ Start **Actions → Release** with a build number and, for the first run,
 2. `publish` is the only job with secrets. It fetches the live feed, writes
    the keys to a private directory, runs `publish --dry-run`, publishes,
    verifies locally and deletes the keys.
-3. `feed.sh push` uploads payloads and numbered metadata create-only, reads
+3. `feed.sh push` uploads payloads and numbered metadata create-only, with
+   each `N.targets.json` ahead of its `N.snapshot.json`, reads
    each new object back through the public URL, then replaces
    `metadata/timestamp.json` last, only if it still has the ETag seen at
    fetch. Players see either the old release or the complete new one.
@@ -131,8 +137,9 @@ publish its SHA-256 from the run summary beside the download link.
   developer to watch for failed or missing renewal runs. An hourly
   `gdupdater verify` against the public URL from another system catches both.
 - **One writer at a time.** Both workflows share one concurrency group with
-  `cancel-in-progress: false`. A cancelled run mid-upload is safe to retry,
-  yet two concurrent writers waste a run.
+  `cancel-in-progress: false`. A run cancelled mid-upload leaves the live
+  release untouched, and a new run publishes under the next metadata
+  version. Two concurrent writers waste a run.
 - **No bucket mirroring.** Never replace `feed.sh` with `aws s3 sync`. It
   can overwrite immutable objects, and with `--delete` it removes metadata
   that installed games still need.
@@ -152,7 +159,11 @@ publish its SHA-256 from the run summary beside the download link.
 | `Preset … did not produce gdupdater-export.json` | The preset lacks `gdupdater_direct`, or the plugin is not listed in `editor_plugins/enabled`. |
 | `expected a direct … export with addon …` | The addon and CLI come from different releases. Run `gpm install` from the committed lock. |
 | `remove developer file … from the export` | The preset's `exclude_filter` is missing the GDUpdater patterns. |
-| `expected private 0600 Ed25519 seed` | A key secret is not the base64 of the 32-byte file, or has a trailing newline inside the encoded data. |
+| `The … signing key secret must be the base64 of a 32-byte seed` | A key secret decodes to the wrong length. Encode the 32-byte key file itself, without a trailing newline inside the encoded data. |
+| `base64: invalid input` in **Load the online signing keys** | A key secret is not base64. Store the output of `base64 -w0 <role>.key`. |
+| `The … signing key secret is not set in this environment` | The secret is missing from the `feed-stable` environment, or the job runs in another environment. |
+| `Expected exactly one feed = "…" line under [channels.…]` | The release TOML has no `feed` under that channel's table, or `CHANNEL` names another channel. |
+| `publish` refuses to lower the minimum build | `minimum_build` is below the published minimum. Leave it empty, or tick `allow_lower_minimum` if that is intended. |
 | `metadata/timestamp.json does not exist` | The feed was never uploaded, or the bucket and prefix variables are wrong. |
 | `already exists in the bucket with different bytes` | Another run advanced the feed. Start a new run. It rebuilds from the current state. |
 | `the live timestamp changed during this job` | Same cause. Nothing was switched. Start a new run. |
@@ -160,8 +171,10 @@ publish its SHA-256 from the run summary beside the download link.
 | `still serves an older timestamp` | The CDN caches the timestamp. Fix its cache rule and rerun. Never restore the old file. |
 | Players report `expired` | Renewal stopped. Run **Renew update feed** by hand and find out why the schedule did not. |
 
-Rerunning a failed release with the same build number is safe. Objects
-already uploaded are compared byte for byte and reused.
+Rerunning a failed release with the same build number is safe. Payloads
+already uploaded are compared byte for byte and reused. Metadata from the
+failed attempt stays in the bucket unreferenced, and the new run signs the
+next version.
 
 ## Beyond the templates
 
