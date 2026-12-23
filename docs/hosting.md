@@ -35,7 +35,7 @@ access only. Keep the signed source outside the webroot.
 
 ## Deploy
 
-Build on Linux or macOS with Go 1.26. Pre-create the destination directory.
+Build on Linux or macOS with Go 1.27. Pre-create the destination directory.
 In this example the host reads a previously approved, signed repository from
 `/srv/releases/orchard/stable`.
 
