@@ -22,14 +22,14 @@ import (
 
 const usage = `usage: gdupdater COMMAND [options] [--json]
   version
-  init    --repository DIR --keys DIR
+  init    --repository DIR --keys DIR [--root-days N]
   prepare --config FILE --target NAME --channel NAME --build N --version LABEL
           --root FILE --input EXPORT --output NEW_DIR [--dry-run]
   package --input PREPARED --output NEW_DIR [--notes TEXT]
   publish --repository DIR [--keys DIR] --input PACKAGES [--input PACKAGES ...]
           [--minimum-build N] [--allow-lower-minimum] [--dry-run]
   renew   --repository DIR [--keys DIR] [--dry-run]
-  rotate-root --repository DIR --keys DIR [--dry-run]
+  rotate-root --repository DIR --keys DIR [--root-days N] [--dry-run]
   verify  --repository DIR_OR_HTTPS_URL --root FILE
 For publish and renew, --keys defaults to GDUPDATER_KEYS_DIR when set.
 publish keeps the published --minimum-build unless a new one is given.`
@@ -80,6 +80,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if command == "prepare" || command == "publish" || command == "renew" || command == "rotate-root" {
 		f.BoolVar(&opts.DryRun, "dry-run", false, "validate without writing")
+	}
+	rootDays := feed.DefaultRootDays
+	if command == "init" || command == "rotate-root" {
+		f.IntVar(&rootDays, "root-days", feed.DefaultRootDays, "days until the root expires")
 	}
 	switch command {
 	case "prepare":
@@ -154,7 +158,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	case "init":
 		result["repository"] = repo
-		err = feed.Init(repo, keys)
+		err = feed.InitFor(repo, keys, rootDays)
+		warnRootExpiry(keys, result, stderr, machine)
 	case "prepare":
 		result["output"], result["dry_run"] = opts.Output, opts.DryRun
 		result["release"], err = bundle.Prepare(opts)
@@ -192,7 +197,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		warnRootExpiry(keys, result, stderr, machine)
 	case "rotate-root":
 		result["repository"], result["dry_run"] = repo, opts.DryRun
-		err = feed.RotateRoot(repo, keys, opts.DryRun)
+		err = feed.RotateRootFor(repo, keys, rootDays, opts.DryRun)
 		warnRootExpiry(keys, result, stderr, machine)
 	default:
 		return fail(2, errors.New("unknown command"))

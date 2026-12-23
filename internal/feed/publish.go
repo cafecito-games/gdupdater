@@ -31,6 +31,29 @@ import (
 // Init creates an empty signed repository and disposable Ed25519 keys for test
 // use only. Separate the root key from online signing roles in production.
 func Init(repository, keys string) error {
+	return InitFor(repository, keys, DefaultRootDays)
+}
+
+const (
+	// DefaultRootDays is the life of a new or renewed root.
+	DefaultRootDays = 365
+	// MaxRootDays bounds how long a compromised root key stays trusted.
+	MaxRootDays = 1095
+	minRootDays = 30
+)
+
+func rootLifetime(days int) error {
+	if days < minRootDays || days > MaxRootDays {
+		return fmt.Errorf("root lifetime must be between %d and %d days", minRootDays, MaxRootDays)
+	}
+	return nil
+}
+
+// InitFor is Init with a root that expires after rootDays days.
+func InitFor(repository, keys string, rootDays int) error {
+	if err := rootLifetime(rootDays); err != nil {
+		return err
+	}
 	for _, dir := range []string{repository, keys} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err
@@ -53,7 +76,7 @@ func Init(repository, keys string) error {
 	if err := separateKeys(repository, keys); err != nil {
 		return err
 	}
-	root := metadata.Root(expiry(365))
+	root := metadata.Root(expiry(rootDays))
 	for _, role := range metadata.TOP_LEVEL_ROLE_NAMES {
 		pub, priv, err := ed25519.GenerateKey(nil)
 		if err != nil {
@@ -296,6 +319,14 @@ func (p publisher) unused(version int64) (bool, error) {
 // recovers a feed whose root has already expired. The online roles are
 // re-signed in the same call.
 func RotateRoot(repository, keys string, dryRun bool) error {
+	return RotateRootFor(repository, keys, DefaultRootDays, dryRun)
+}
+
+// RotateRootFor is RotateRoot with a successor that expires after rootDays days.
+func RotateRootFor(repository, keys string, rootDays int, dryRun bool) error {
+	if err := rootLifetime(rootDays); err != nil {
+		return err
+	}
 	if err := separateKeys(repository, keys); err != nil {
 		return err
 	}
@@ -342,7 +373,7 @@ func RotateRoot(repository, keys string, dryRun bool) error {
 			return fmt.Errorf("repository lacks the trusted root as %s: restore it from the keys directory before rotating again", filepath.Base(link))
 		}
 		root.Signed.Version++
-		root.Signed.Expires = expiry(365)
+		root.Signed.Expires = expiry(rootDays)
 		if data, err = sign(p, metadata.ROOT, root); err != nil {
 			return fmt.Errorf("root rotation needs the offline root key: %w", err)
 		}

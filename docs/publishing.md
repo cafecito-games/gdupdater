@@ -192,12 +192,12 @@ contents out of the environment, project settings, game and repository.
 | Command | Contract |
 | --- | --- |
 | version | Report the CLI version, host and runtime platform. |
-| init | Create an empty TUF repository and **disposable** Ed25519 keys in separate, empty directories. |
+| init | Create an empty TUF repository and **disposable** Ed25519 keys in separate, empty directories. --root-days sets the life of the root from 30 to 1095 days and defaults to 365. |
 | prepare | Validate TOML, release inputs, export stamp, executables and root. Copy the export into a new destination. Use --dry-run to validate without writing. |
 | package | Inspect the prepared tree and create initial.tar.gz and payload.tar.gz for Linux or initial.zip and payload.zip for Windows or macOS. Write record.json with lengths and SHA-256 alongside the archives. Optional --notes is plain text up to 8 KiB. |
 | publish | Check the current signatures, package identity and both artifact digests under a writer lock. Repeat --input for distinct targets. --dry-run checks signers without committing. --minimum-build defaults to the minimum already published for that target, or 0 for a new target. A lower minimum is refused without --allow-lower-minimum. Warns when the root expires within 60 days. |
 | renew | Re-sign online roles without a new game build. Accepts --dry-run. Warns when the root expires within 60 days. |
-| rotate-root | Sign the next root version with the existing root key, valid for another 365 days with the same role keys. Needs --repository and a --keys directory that contains `root.key`. Writes `metadata/N.root.json`, replaces `root.json` in the keys directory and re-signs the online roles. Accepts --dry-run. |
+| rotate-root | Sign the next root version with the existing root key, valid for another 365 days, or --root-days from 30 to 1095, with the same role keys. Needs --repository and a --keys directory that contains `root.key`. Writes `metadata/N.root.json`, replaces `root.json` in the keys directory and re-signs the online roles. Accepts --dry-run. |
 | verify | Use a fresh client, supplied root and either a local repository or an HTTPS base. Verify the current target bytes and extracted identities without launching code. |
 
 Each channel has its own repository and trusted root. A release uses a positive
@@ -251,7 +251,7 @@ release available.
 ```
 
 The disposable signer uses separate owner-only 32-byte seed files for
-root, targets, snapshot and timestamp. The root lasts 365 days. Online
+root, targets, snapshot and timestamp. The root lasts 365 days unless `--root-days` says otherwise. Online
 roles expire in 30 days, 7 days and 24 hours respectively. Schedule renewal
 well before timestamp expiry even without a release, and alert on failed
 public verification. Keep the root signing key offline. Publishing and
@@ -272,7 +272,9 @@ Renew it before then in an offline ceremony, on the system that holds
 ```
 
 `rotate-root` signs the next root version with the existing root key. The
-new root expires 365 days later and names the same role keys. The command
+new root expires 365 days later, or after `--root-days`, and names the same
+role keys. A longer life means fewer ceremonies and a longer window in
+which a stolen root key stays trusted. The command
 publishes it as `metadata/N.root.json`, replaces `root.json` in the keys
 directory and re-signs the online roles. Deploy the repository like any
 other publication. Installed games follow the numbered roots from the one

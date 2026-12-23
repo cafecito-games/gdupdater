@@ -683,3 +683,30 @@ func TestSkipsOrphanedSnapshot(t *testing.T) {
 		t.Fatal("did not advance past the orphaned version")
 	}
 }
+
+// A publisher may trade fewer ceremonies for a longer-lived root, within bounds.
+func TestRootLifetime(t *testing.T) {
+	for _, days := range []int{0, 29, 1096} {
+		if err := InitFor(t.TempDir(), t.TempDir(), days); err == nil {
+			t.Fatalf("accepted a root lifetime of %d days", days)
+		}
+	}
+	repo, keys := t.TempDir(), t.TempDir()
+	must(t, InitFor(repo, keys, 730))
+	lifetime := func() time.Duration {
+		t.Helper()
+		expires, err := RootExpiry(keys)
+		must(t, err)
+		return time.Until(expires).Round(24 * time.Hour)
+	}
+	if lifetime() != 730*24*time.Hour {
+		t.Fatalf("initial root lifetime %v", lifetime())
+	}
+	if err := RotateRootFor(repo, keys, 2000, false); err == nil {
+		t.Fatal("accepted an unbounded renewal")
+	}
+	must(t, RotateRootFor(repo, keys, 1095, false))
+	if lifetime() != 1095*24*time.Hour {
+		t.Fatalf("renewed root lifetime %v", lifetime())
+	}
+}

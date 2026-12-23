@@ -161,7 +161,8 @@ key files into the keys directory.
 
 Tell the developer about these limits when handing over the commands.
 
-- The root expires after 365 days. `publish` and `renew` warn
+- The root expires after 365 days, or after the `--root-days` (30 to 1095)
+  given to `init` or `rotate-root`. `publish` and `renew` warn
   from 60 days before that date. The developer then renews it offline with
   `gdupdater rotate-root`, as described under
   [root renewal](#root-renewal). An expired root stops every update.
