@@ -55,3 +55,9 @@ tasks:
     cmds:
       - go vet -tags=e2e ./internal/wintrial ./tests/windows
       - go test -v -count=1 -timeout=5m -tags=e2e ./tests/windows
+  test:trial:macos:
+    desc: Validate two downloaded Developer ID probes and exchange them on APFS
+    platforms: [darwin/arm64]
+    cmds:
+      - go test -v -count=1 ./internal/macbundle
+      - go test -v -count=1 -tags=e2e -timeout=15m ./tests/macos

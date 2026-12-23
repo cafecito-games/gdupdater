@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/cafecito-games/gdupdater/internal/wintrial"
 	"golang.org/x/sys/windows"
@@ -103,6 +104,35 @@ func hold(t *testing.T, path string) windows.Handle {
 	return h
 }
 
+// The driver owns exactly the processes descended from this test's first
+// GUI. Never look up or terminate a process by name or a stale PID.
+func fixtureJob(t *testing.T) windows.Handle {
+	t.Helper()
+	job, err := windows.CreateJobObject(nil, nil)
+	must(t, err)
+	t.Cleanup(func() { windows.CloseHandle(job) })
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+	must(t, err)
+	return job
+}
+
+func diagnostics(t *testing.T, game string) {
+	t.Helper()
+	entries, _ := os.ReadDir(game)
+	for _, entry := range entries {
+		t.Log("fixture entry:", entry.Name())
+	}
+	for _, version := range []string{"41", "42", "43"} {
+		data, err := os.ReadFile(filepath.Join(game, "versions", version, "trial.log"))
+		if err == nil {
+			t.Logf("Godot %s log tail:\n%s", version, data[max(0, len(data)-4096):])
+		}
+	}
+}
+
 func TestGUITrial(t *testing.T) {
 	game := prepare(t)
 	path := func(name string) string { return filepath.Join(game, name) }
@@ -145,10 +175,20 @@ func TestGUITrial(t *testing.T) {
 	if err := os.Remove(dll); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		t.Fatal("DLL lock ineffective:", err)
 	}
+	job := fixtureJob(t)
 	first, err := wintrial.Start(path("versions/41/Orchard.exe"))
 	must(t, err)
 	defer first.Close()
+	must(t, first.AssignToJob(job))
+	defer func() {
+		if t.Failed() {
+			_ = windows.TerminateJobObject(job, 1)
+			_, _, _ = first.Wait(5 * time.Second)
+			diagnostics(t, game)
+		}
+	}()
 	pid := int(first.PID)
+	t.Logf("launched Windows GUI build=41 pid=%d", pid)
 	for _, build := range []int{41, 42} {
 		if wait(fmt.Sprintf("frame-%d-%d", build, pid)) != "Windows" {
 			t.Fatal("no rendered Windows frame")

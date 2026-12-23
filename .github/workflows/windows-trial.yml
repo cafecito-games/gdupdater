@@ -19,6 +19,9 @@ jobs:
     env:
       GOTOOLCHAIN: local
       GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      WGL_DISABLE_ERROR_DIALOGS: '1'
+      MESA_SHADER_CACHE_DISABLE: 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -55,6 +58,9 @@ jobs:
           if ($LASTEXITCODE) { throw "Mesa extraction failed" }
           "GODOT=$((Get-ChildItem editor\*console.exe).FullName)" >> $env:GITHUB_ENV
           "GDUPDATER_MESA=$env:RUNNER_TEMP\mesa" >> $env:GITHUB_ENV
+          # Avoid the runner's default 8.3 profile alias for all fixture paths.
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "$env:RUNNER_TEMP\gdkit" >> $env:GITHUB_PATH
           "$env:RUNNER_TEMP\task" >> $env:GITHUB_PATH
       - name: Run Windows GUI trial and recovery

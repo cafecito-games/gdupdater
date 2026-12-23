@@ -19,8 +19,17 @@ func _ready() -> void:
 	var dir: String = OS.get_executable_path().get_base_dir()
 	_game = dir.get_base_dir().get_base_dir()
 	_build = FileAccess.get_file_as_string("res://build.txt").strip_edges()
+	print("Windows trial ready build=", _build, " pid=", OS.get_process_id())
+	if _build != dir.get_file():
+		_write("error", "Build resource and running directory disagree")
+		get_tree().quit(5)
+		return
 	text = "Orchard build " + _build
+	# Unattended desktops can minimize a window before the first swap.
+	# Request a real draw and still require Godot's renderer callback.
+	RenderingServer.force_draw.call_deferred()
 	await RenderingServer.frame_post_draw
+	print("Windows trial frame rendered")
 	var suffix: String = "%s-%d" % [_build, OS.get_process_id()]
 	_write("frame-" + suffix, DisplayServer.get_name())
 	if _build == "43":

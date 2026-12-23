@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 	"unsafe"
 
@@ -31,7 +30,15 @@ func Parent(expected string) (*Process, error) {
 	}
 	path := make([]uint16, 32768)
 	n := uint32(len(path))
-	if err := windows.QueryFullProcessImageName(h, 0, &path[0], &n); err != nil || !strings.EqualFold(windows.UTF16ToString(path[:n]), expected) {
+	if err := windows.QueryFullProcessImageName(h, 0, &path[0], &n); err != nil {
+		windows.CloseHandle(h)
+		return nil, err
+	}
+	// GetModuleFileName and QueryFullProcessImageName can disagree on
+	// short aliases such as RUNNER~1 even for the very same executable.
+	parentInfo, parentErr := os.Stat(windows.UTF16ToString(path[:n]))
+	gameInfo, gameErr := os.Stat(expected)
+	if parentErr != nil || gameErr != nil || !os.SameFile(parentInfo, gameInfo) {
 		windows.CloseHandle(h)
 		return nil, errors.New("unexpected parent process")
 	}
@@ -48,7 +55,11 @@ func Start(executable string) (*Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd, err := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{executable}))
+	// These fixed probe flags leave the Windows display server and real
+	// renderer enabled. Hosted runners lack a default audio endpoint.
+	args := []string{executable, "--audio-driver", "Dummy", "--verbose",
+		"--log-file", filepath.Join(filepath.Dir(executable), "trial.log")}
+	cmd, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(args))
 	if err != nil {
 		return nil, err
 	}
@@ -64,6 +75,12 @@ func Start(executable string) (*Process, error) {
 	}
 	windows.CloseHandle(pi.Thread)
 	return &Process{pi.ProcessId, pi.Process}, nil
+}
+
+// AssignToJob places the process and its future descendants under a caller's
+// job object, allowing the test harness to clean up only its own fixtures.
+func (p *Process) AssignToJob(job windows.Handle) error {
+	return windows.AssignProcessToJobObject(job, p.handle)
 }
 
 // Close releases a process handle without terminating the game.
