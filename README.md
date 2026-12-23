@@ -116,7 +116,7 @@ read-only location. See [platform test results](docs/validation.md) and
 
 The [Orchard sample](examples/game) runs an entire update and rollback on
 Linux x86-64 with stock Godot 4.7.2, a local HTTPS feed and disposable
-signing keys. With Go 1.26, GCC, Xvfb, xauth, Mesa, curl, tar and unzip
+signing keys. With Go 1.27, GCC, Xvfb, xauth, Mesa, curl, tar and unzip
 installed, run the following from a fresh checkout.
 
 ```sh

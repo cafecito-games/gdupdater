@@ -10,7 +10,7 @@
 
 ## Build and Development
 
-Use Go 1.26, Task 3, stock Godot 4.7.2 with matching export templates and Cafecito Games gdkit 0.17.0. Follow the [Linux setup](README.md#try-the-exported-game) for pinned tools.
+Use Go 1.27, Task 3, stock Godot 4.7.2 with matching export templates and Cafecito Games gdkit 0.17.0. Follow the [Linux setup](README.md#try-the-exported-game) for pinned tools.
 
 - `task build` builds host tools in `out/bin/`.
 - `task format` applies gofmt, gdkit formatting and managed license headers.

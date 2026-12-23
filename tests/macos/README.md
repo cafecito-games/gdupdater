@@ -1,6 +1,6 @@
 # Apple Silicon exchange probe
 
-Use a Mac with a desktop session, Go 1.26, Task and Xcode. The exchange
+Use a Mac with a desktop session, Go 1.27, Task and Xcode. The exchange
 primitive requires canonical paths on writable local APFS. It refuses
 read-only volumes, Downloads, known AppTranslocation locations and symlinks.
 These heuristics cannot positively identify every translocation.
@@ -57,7 +57,7 @@ Keep these diagnostic apps and their disposable signing keys out of releases.
 
 ### Prepare the unsigned bundles
 
-Install Go 1.26, Task, Xcode tools, gdkit 0.17.0 and the official stock
+Install Go 1.27, Task, Xcode tools, gdkit 0.17.0 and the official stock
 Godot 4.7.2 editor. Extract `templates/macos.zip` from its matching export
 templates archive. The template override leaves existing editor templates
 alone. Set the publisher's ten-character Apple Team ID and select a fresh,
@@ -127,7 +127,7 @@ initial app, root, repository and timestamps together.
 ### Desktop run with a public artifact
 
 Use the expected Team ID from the publisher and a private directory outside
-Downloads. The desktop needs Go 1.26, Task, Xcode tools and an interactive
+Downloads. The desktop needs Go 1.27, Task, Xcode tools and an interactive
 Apple Silicon session. It needs no Apple or TUF signing keys, Godot editor,
 template, signing service access or system trust changes.
 

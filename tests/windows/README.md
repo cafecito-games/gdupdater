@@ -1,6 +1,6 @@
 # Windows native trial
 
-Run `task test:trial:windows` from the repository root on x86-64 Windows with a desktop session. Install Go 1.26, Task 3, gdkit 0.17.0 and the stock Godot 4.7.2 editor with matching Windows export templates. Put Task and gdkit on PATH. Set `GODOT` to the absolute path of the editor's `_console.exe` wrapper. The player exports and supervisor both use the Windows GUI subsystem.
+Run `task test:trial:windows` from the repository root on x86-64 Windows with a desktop session. Install Go 1.27, Task 3, gdkit 0.17.0 and the stock Godot 4.7.2 editor with matching Windows export templates. Put Task and gdkit on PATH. Set `GODOT` to the absolute path of the editor's `_console.exe` wrapper. The player exports and supervisor both use the Windows GUI subsystem.
 
 The [Windows workflow](../../.github/workflows/windows.yml) installs pinned downloads on a fresh hosted runner. This probe requests Godot's built-in ANGLE driver because hosted native OpenGL failed to create a window. The [Windows Direct3D software adapter](https://learn.microsoft.com/en-us/windows/win32/direct3d11/direct3d-11-1-features) can render on machines without a GPU. The test logs the adapter and driver reported by Godot.
 

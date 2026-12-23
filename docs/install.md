@@ -84,7 +84,7 @@ For a prebuilt development snapshot, open a passing
 and download `gdupdater-<commit>`. Extract it and verify the manifest
 against that commit. Choose a normal main push for an attested snapshot.
 
-For a local build, use Linux x86-64 with Go 1.26, Task 3 and GPM 0.6.0.
+For a local build, use Linux x86-64 with Go 1.27, Task 3 and GPM 0.6.0.
 The [README](../README.md#try-the-exported-game) includes a pinned tool
 installer and the Godot setup for the distribution tests.
 
