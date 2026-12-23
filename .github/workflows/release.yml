@@ -126,7 +126,12 @@ jobs:
           else
             shasum -a 256 --check tested.sums
           fi
-          unzip -q "$manual" -d manual
+          # Git Bash on the Windows image has no unzip. 7-Zip ships there.
+          if command -v unzip > /dev/null; then
+            unzip -q "$manual" -d manual
+          else
+            7z x -bd -y -omanual "$manual" > /dev/null
+          fi
           chmod +x "$standalone"
           report() {
             local output
