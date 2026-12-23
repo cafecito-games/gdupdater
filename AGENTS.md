@@ -5,6 +5,7 @@
 - Edit the Godot runtime and editor plugin in `addons/gdupdater/`. The Orchard sample in `examples/game/` links to this addon.
 - `cmd/` contains the publisher CLI, update agent, offline launcher and deployment tool. Shared Go packages in `internal/` handle feeds, archives, installation and recovery.
 - `tests/` holds exported-game scenarios, native extensions and platform fixtures. `packaging/` builds manual downloads and GPM slices.
+- `skills/gdupdater/` is the agent skill game developers install with `npx skills`. Update it with any change to setup steps, the runtime API, CLI flags or messages it quotes.
 - Keep integration guides in `docs/` and artwork such as Patchy in `docs/assets/`. Generated binaries and archives belong in `out/` and `dist/`.
 
 ## Build and Development
