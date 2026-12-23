@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its unfinished run. Pushes to main,
+# manual runs and release calls each keep their own run.
+concurrency:
+  group: windows-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   trial:
     runs-on: windows-latest
