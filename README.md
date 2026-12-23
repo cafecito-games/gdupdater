@@ -61,16 +61,16 @@ extends Control
 
 
 func _ready() -> void:
-    if not GameUpdater.is_enabled():
-        return
-    GameUpdater.update_available.connect(_offer_update)
-    GameUpdater.startup_confirmed.connect(GameUpdater.check_for_updates, CONNECT_ONE_SHOT)
-    await RenderingServer.frame_post_draw
-    GameUpdater.confirm_startup()
+	if not GameUpdater.is_enabled():
+		return
+	GameUpdater.update_available.connect(_offer_update)
+	GameUpdater.startup_confirmed.connect(GameUpdater.check_for_updates, CONNECT_ONE_SHOT)
+	await RenderingServer.frame_post_draw
+	GameUpdater.confirm_startup()
 
 
 func _offer_update(release: GDUpdateRelease) -> void:
-    print("Build %d is available" % release.build)
+	print("Build %d is available" % release.build)
 ```
 
 Call `GameUpdater.download()` when the player accepts. After `update_ready`,
