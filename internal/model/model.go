@@ -21,9 +21,12 @@ import (
 	"unicode/utf8"
 )
 
+// Version is shared by the CLI, launcher, helper and export stamp. A release
+// build replaces this literal. A tool installed from a tagged module adopts
+// the tag instead, see installedVersion.
+var Version = "0.1.0-dev"
+
 const (
-	// Version is shared by the CLI, launcher, helper and export stamp.
-	Version = "0.1.0-dev"
 	// MaxPackage bounds the authenticated compressed payload length in bytes.
 	MaxPackage int64 = 4 << 30
 	// Linux identifies the x86-64 Linux distribution format.
