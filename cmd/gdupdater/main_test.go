@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/bundle"
 	"github.com/cafecito-games/gdupdater/internal/model"
@@ -71,8 +72,14 @@ func TestSigningDirectory(t *testing.T) {
 	if renewed := cli(t, 0, "renew", "--repository", repo); renewed["root_expires"] == nil || renewed["root_warning"] != nil {
 		t.Fatalf("root expiry report: %v", renewed)
 	}
+	cli(t, 1, "rotate-root", "--repository", repo, "--keys", keys, "--root-days", "5000")
 	cli(t, 0, "rotate-root", "--repository", repo, "--keys", keys, "--dry-run")
-	cli(t, 0, "rotate-root", "--repository", repo, "--keys", keys)
+	rotated := cli(t, 0, "rotate-root", "--repository", repo, "--keys", keys, "--root-days", "730")
+	expires, err := time.Parse(time.RFC3339, rotated["root_expires"].(string))
+	must(t, err)
+	if life := time.Until(expires); life < 729*24*time.Hour || life > 731*24*time.Hour {
+		t.Fatalf("root lifetime %v", life)
+	}
 	if _, err := os.Stat(filepath.Join(repo, "metadata", "2.root.json")); err != nil {
 		t.Fatal(err)
 	}
