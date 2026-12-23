@@ -1,0 +1,200 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+//go:build windows && amd64 && e2e
+
+package windows_test
+
+import (
+	"context"
+	"debug/pe"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cafecito-games/gdupdater/internal/wintrial"
+	"golang.org/x/sys/windows"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func run(t *testing.T, cmd string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, cmd, args...).CombinedOutput()
+	if err != nil || strings.Contains(string(out), "ERROR:") {
+		t.Fatalf("%s failed: %v\n%s", cmd, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func assertGUI(t *testing.T, name string) {
+	t.Helper()
+	image, err := pe.Open(name)
+	must(t, err)
+	defer image.Close()
+	if image.OptionalHeader.(*pe.OptionalHeader64).Subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_GUI {
+		t.Fatal("console subsystem:", name)
+	}
+}
+
+func prepare(t *testing.T) string {
+	root := t.TempDir()
+	game := filepath.Join(root, "Installed Games", "Orchard 果樹園", "game")
+	project := filepath.Join(root, "project")
+	helper := filepath.Join(root, "helper.exe")
+	must(t, os.CopyFS(project, os.DirFS("game")))
+	godot := os.Getenv("GODOT")
+	version := run(t, godot, "--version")
+	if !strings.HasPrefix(version, "4.7.2.stable.official.") {
+		t.Fatal("expected stock Godot 4.7.2, got", version)
+	}
+	t.Log(version, run(t, "gdkit", "version"))
+	for _, check := range []string{"license", "format", "lint", "uid", "scene", "arch"} {
+		run(t, "gdkit", check, "check", project)
+	}
+	run(t, "go", "build", "-ldflags=-H=windowsgui", "-o", helper, "./helper")
+	assertGUI(t, helper)
+	run(t, godot, "--headless", "--path", project, "--import")
+	for _, build := range []string{"41", "42", "43"} {
+		dir := filepath.Join(game, "versions", build)
+		must(t, os.MkdirAll(dir, 0700))
+		must(t, os.WriteFile(filepath.Join(project, "build.txt"), []byte(build), 0600))
+		exe := filepath.Join(dir, "Orchard.exe")
+		run(t, godot, "--headless", "--path", project, "--export-release", "Windows", exe)
+		assertGUI(t, exe)
+		_, err := os.Stat(filepath.Join(dir, "Orchard.pck"))
+		must(t, err)
+		must(t, os.Link(helper, filepath.Join(dir, "helper.exe")))
+		if mesa := os.Getenv("GDUPDATER_MESA"); mesa != "" {
+			must(t, os.CopyFS(dir, os.DirFS(mesa)))
+		}
+	}
+	// A private copy of an actual system DLL remains open during both trials,
+	// independent of which OpenGL implementation the host uses.
+	system, err := windows.GetSystemDirectory()
+	must(t, err)
+	data, err := os.ReadFile(filepath.Join(system, "version.dll"))
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(game, "versions", "41", "previous.dll"), data, 0600))
+	return game
+}
+
+func hold(t *testing.T, path string) windows.Handle {
+	t.Helper()
+	p, err := windows.UTF16PtrFromString(path)
+	must(t, err)
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	must(t, err)
+	return h
+}
+
+func TestGUITrial(t *testing.T) {
+	game := prepare(t)
+	path := func(name string) string { return filepath.Join(game, name) }
+	read := func(name string) string { data, _ := os.ReadFile(path(name)); return string(data) }
+	mark := func(name string) { must(t, os.WriteFile(path(name), []byte("yes"), 0600)) }
+	wait := func(name string) string {
+		t.Helper()
+		for deadline := time.Now().Add(65 * time.Second); time.Now().Before(deadline); {
+			if msg := read("error"); msg != "" {
+				t.Fatal(msg)
+			}
+			if data := read(name); data != "" {
+				return data
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("timeout:", name)
+		return ""
+	}
+	frames := func(build string) int {
+		files, err := filepath.Glob(path("frame-" + build + "-*"))
+		must(t, err)
+		return len(files)
+	}
+	selector := func(build int) string { return fmt.Sprintf(`{"schema":1,"build":%d}`, build) }
+	guard, err := wintrial.Acquire(game)
+	must(t, err)
+	must(t, guard.Commit([]byte(selector(41))))
+	// Sharing violations must be bounded and preserve the original selector.
+	locked := hold(t, path("current.json"))
+	err = guard.Commit([]byte(selector(42)))
+	must(t, windows.CloseHandle(locked))
+	if err == nil || read("current.json") != selector(41) {
+		t.Fatal("locked selector changed")
+	}
+	must(t, guard.Close())
+	dll := path("versions/41/previous.dll")
+	held := hold(t, dll)
+	defer windows.CloseHandle(held)
+	if err := os.Remove(dll); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatal("DLL lock ineffective:", err)
+	}
+	first, err := wintrial.Start(path("versions/41/Orchard.exe"))
+	must(t, err)
+	defer first.Close()
+	pid := int(first.PID)
+	for _, build := range []int{41, 42} {
+		if wait(fmt.Sprintf("frame-%d-%d", build, pid)) != "Windows" {
+			t.Fatal("no rendered Windows frame")
+		}
+		mark(fmt.Sprintf("start-%d", pid))
+		if wait(fmt.Sprintf("armed-%d", build)) != strconv.Itoa(pid) {
+			t.Fatal("supervisor attached to wrong parent")
+		}
+		if other, err := wintrial.Acquire(game); err == nil {
+			other.Close()
+			t.Fatal("second supervisor entered")
+		}
+		if read("current.json") != selector(build) || frames(strconv.Itoa(build+1)) != 0 {
+			t.Fatal("premature activation")
+		}
+		t.Logf("Windows GUI build=%d pid=%d armed, selector unchanged, second supervisor blocked", build, pid)
+		mark(fmt.Sprintf("quit-%d", pid))
+		if build == 41 {
+			exited, code, err := first.Wait(30 * time.Second)
+			must(t, err)
+			if !exited || code != 0 {
+				t.Fatal("old game failed to exit cleanly")
+			}
+			pid, err = strconv.Atoi(wait("confirmed"))
+			must(t, err)
+			if read("current.json") != selector(42) {
+				t.Fatal("missing confirmed selector")
+			}
+			t.Logf("confirmed 42 pid=%d after 41 exited with code 0, DLL held", pid)
+		}
+	}
+	var failed, code, restored int
+	_, err = fmt.Sscan(wait("restored"), &failed, &code, &restored)
+	must(t, err)
+	if code != 43 || wait(fmt.Sprintf("frame-43-%d", failed)) != "Windows" || wait(fmt.Sprintf("frame-42-%d", restored)) != "Windows" {
+		t.Fatal("failed trial or restoration missing")
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(restored))
+	must(t, err)
+	defer windows.CloseHandle(h)
+	mark(fmt.Sprintf("quit-%d", restored))
+	state, err := windows.WaitForSingleObject(h, 30000)
+	must(t, err)
+	if state != windows.WAIT_OBJECT_0 || frames("41") != 1 || frames("42") != 2 || frames("43") != 1 || read("current.json") != selector(42) {
+		t.Fatal("wrong launch sequence or selector")
+	}
+	if _, err := os.Stat(dll); err != nil {
+		t.Fatal("lost old DLL:", err)
+	}
+	t.Logf("41 -> 42 -> 43 (pid=%d exit=%d before ack) -> 42 (pid=%d), one recovery, Unicode path with spaces, held DLL preserved", failed, code, restored)
+}

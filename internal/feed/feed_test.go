@@ -1,0 +1,333 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package feed
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/sigstore/sigstore/pkg/signature"
+	"github.com/theupdateframework/go-tuf/v2/metadata"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	must(t, err)
+	return data
+}
+
+func fixture(t *testing.T, root string, release model.Release, resource string) model.Record {
+	t.Helper()
+	// Exercise both archive and ELF validation without starting a process.
+	executable := read(t, "/bin/true")
+	identity, err := json.Marshal(release)
+	must(t, err)
+	var payload bytes.Buffer
+	zip := gzip.NewWriter(&payload)
+	archive := tar.NewWriter(zip)
+	for _, item := range []struct {
+		name string
+		data []byte
+	}{
+		{"release.json", identity}, {"root.json", read(t, root)},
+		{release.Entrypoint, executable}, {"gdupdater-agent", executable}, {"game.pck", []byte(resource)},
+	} {
+		must(t, archive.WriteHeader(&tar.Header{Name: item.name, Mode: 0755, Size: int64(len(item.data))}))
+		_, err := archive.Write(item.data)
+		must(t, err)
+	}
+	must(t, archive.Close())
+	must(t, zip.Close())
+	name := filepath.Join(t.TempDir(), "payload.tar.gz")
+	must(t, os.WriteFile(name, payload.Bytes(), 0600))
+	sum := sha256.Sum256(payload.Bytes())
+	digest := hex.EncodeToString(sum[:])
+	return model.Record{
+		Release: release, Payload: name, Initial: name, SHA256: digest, InitialSHA256: digest,
+		Size: int64(payload.Len()), InitialSize: int64(payload.Len()), Notes: "trial",
+	}
+}
+
+func sample(origin string) model.Release {
+	return model.Release{GameID: "org.example.orchard", Channel: "stable", Schema: 1, Target: model.Target,
+		Entrypoint: "orchard", Version: "0.6.0", Feed: origin + "/", BootstrapProtocol: 1, Build: 42}
+}
+
+func serve(t *testing.T, h http.Handler) string {
+	t.Helper()
+	server := httptest.NewTLSServer(h)
+	transport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { server.Close(); http.DefaultTransport = transport })
+	return server.URL
+}
+
+func TestPublicationAndReplay(t *testing.T) {
+	repo, keys, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	must(t, Init(repo, keys))
+	root := filepath.Join(keys, "root.json")
+	feed := serve(t, http.FileServer(http.Dir(repo)))
+	release := sample(feed)
+	records := []model.Record{fixture(t, root, release, "apples")}
+	stamp := filepath.Join(repo, "metadata", "timestamp.json")
+	initial := read(t, stamp)
+	must(t, Publish(repo, keys, records, 42, true))
+	if !bytes.Equal(initial, read(t, stamp)) {
+		t.Fatal("dry run changed metadata")
+	}
+	must(t, Publish(repo, keys, records, 42, false))
+	published := read(t, stamp)
+	must(t, Publish(repo, keys, records, 42, false))
+	if !bytes.Equal(published, read(t, stamp)) {
+		t.Fatal("duplicate publication changed metadata")
+	}
+	must(t, Verify(t.Context(), repo, root))
+	must(t, Verify(t.Context(), feed, root))
+	otherKeys := t.TempDir()
+	must(t, Init(t.TempDir(), otherKeys))
+	if err := Verify(t.Context(), repo, filepath.Join(otherKeys, "root.json")); model.Code(err) != "untrusted" {
+		t.Fatalf("signed metadata accepted with unrelated root: %v", err)
+	}
+	current := release
+	current.Build = 39
+	candidate, err := Check(t.Context(), current, root, cache)
+	must(t, err)
+	if candidate.Release != release || candidate.Minimum != 42 || candidate.Notes != "trial" || candidate.SHA256 != records[0].SHA256 {
+		t.Fatalf("wrong candidate: %+v", candidate)
+	}
+	dest := filepath.Join(t.TempDir(), "download")
+	var progress int64
+	must(t, candidate.Download(t.Context(), dest, func(n int64) { progress = n }))
+	if progress < 1 || !bytes.Equal(read(t, dest), read(t, records[0].Payload)) {
+		t.Fatal("missing progress or wrong bytes")
+	}
+	// Keep the TLS feed live but replay a properly signed old timestamp.
+	must(t, writeAtomic(stamp, initial))
+	if _, err := Check(t.Context(), current, root, cache); model.Code(err) != "untrusted" {
+		t.Fatalf("accepted replay: %v", err)
+	}
+	must(t, writeAtomic(stamp, published))
+	if err := Publish(repo, keys, []model.Record{fixture(t, root, release, "oranges")}, 42, false); err == nil {
+		t.Fatal("same-build replacement accepted")
+	}
+	repackaged := records[0]
+	other := fixture(t, root, release, "different launcher")
+	repackaged.Initial, repackaged.InitialSize, repackaged.InitialSHA256 = other.Initial, other.InitialSize, other.InitialSHA256
+	if err := Publish(repo, keys, []model.Record{repackaged}, 42, false); err == nil {
+		t.Fatal("same-build initial archive replacement accepted")
+	}
+	if err := Publish(repo, keys, []model.Record{fixture(t, root, current, "pears")}, 39, false); err == nil {
+		t.Fatal("build downgrade accepted")
+	}
+	if err := Publish(repo, keys, records, 43, false); err == nil {
+		t.Fatal("impossible minimum accepted")
+	}
+	if !bytes.Equal(read(t, stamp), published) {
+		t.Fatal("failed publication changed timestamp")
+	}
+	wrong := current
+	wrong.Channel = "preview"
+	if _, err := Check(t.Context(), wrong, root, t.TempDir()); model.Code(err) != "untrusted" {
+		t.Fatalf("mixed channel: %v", err)
+	}
+	_, err = Check(t.Context(), release, root, cache)
+	must(t, err)
+	if err := remember(filepath.Join(cache, "highest.json"), &Candidate{Release: release, SHA256: "replacement"}); err == nil {
+		t.Fatal("accepted reused build in local history")
+	}
+	if err := remember(filepath.Join(cache, "highest.json"), &Candidate{Release: current}); err == nil {
+		t.Fatal("accepted decreasing build in local history")
+	}
+	// Replacing the actual target after a successful check must fail closed.
+	payload := filepath.Join(repo, candidate.address[len(feed)+1:])
+	corrupt := read(t, payload)
+	corrupt[0] ^= 1
+	must(t, os.WriteFile(payload, corrupt, 0600))
+	bad := dest + ".corrupt"
+	if err := candidate.Download(t.Context(), bad, nil); model.Code(err) != "untrusted" {
+		t.Fatalf("corrupt download: %v", err)
+	}
+	if _, err := os.Stat(bad); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial file remains")
+	}
+	if err := Verify(t.Context(), repo, root); model.Code(err) != "untrusted" {
+		t.Fatalf("invalid local package: %v", err)
+	}
+}
+
+func TestInterruptedPublication(t *testing.T) {
+	repo, keys := t.TempDir(), t.TempDir()
+	must(t, Init(repo, keys))
+	root := filepath.Join(keys, "root.json")
+	release := sample("https://downloads.example.org")
+	must(t, Publish(repo, keys, []model.Record{fixture(t, root, release, "fruit")}, 0, false))
+	// Simulate interruption after writing versioned metadata but before the
+	// timestamp switch. Retries must leave every immutable object untouched.
+	stray := filepath.Join(repo, "metadata", "3.targets.json")
+	must(t, writeAtomic(stray, []byte("orphan")))
+	must(t, Verify(t.Context(), repo, root))
+	release.Build = 43
+	must(t, Publish(repo, keys, []model.Record{fixture(t, root, release, "more fruit")}, 0, false))
+	must(t, Verify(t.Context(), repo, root))
+	stamp, err := metadata.Timestamp().FromFile(filepath.Join(repo, "metadata", "timestamp.json"))
+	must(t, err)
+	if stamp.Signed.Version != 4 || string(read(t, stray)) != "orphan" {
+		t.Fatal("reused uncommitted version")
+	}
+	// A forged timestamp must never be re-signed into a legitimate release.
+	stamp.Signed.Version++
+	must(t, stamp.ToFile(filepath.Join(repo, "metadata", "timestamp.json"), false))
+	if err := Publish(repo, keys, nil, 0, false); err == nil {
+		t.Fatal("renewed untrusted metadata")
+	}
+}
+
+func TestCancelInFlight(t *testing.T) {
+	origin := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+			t.Error("cancellation did not reach origin")
+		}
+	}))
+	s, err := repositorySource(origin, false)
+	must(t, err)
+	c := Candidate{source: s, address: origin + "/payload", Size: 1024}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dest := filepath.Join(t.TempDir(), "payload")
+	err = c.Download(ctx, dest, func(int64) { cancel() })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected cancellation error: %v", err)
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("cancelled download leaked partial data")
+	}
+}
+
+func TestRotationAndExpiry(t *testing.T) {
+	repo, keys, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	must(t, Init(repo, keys))
+	rootPath := filepath.Join(keys, "root.json")
+	feed := serve(t, http.FileServer(http.Dir(repo)))
+	release := sample(feed)
+	must(t, Publish(repo, keys, []model.Record{fixture(t, rootPath, release, "apples")}, 0, false))
+	_, err := Check(t.Context(), release, rootPath, cache)
+	must(t, err)
+	root, err := metadata.Root().FromFile(rootPath)
+	must(t, err)
+	newPublic, newPrivate, err := ed25519.GenerateKey(nil)
+	must(t, err)
+	nextKey, err := metadata.KeyFromPublicKey(newPublic)
+	must(t, err)
+	must(t, root.Signed.RevokeKey(root.Signed.Roles["root"].KeyIDs[0], "root"))
+	must(t, root.Signed.AddKey(nextKey, "root"))
+	root.Signed.Version++
+	root.ClearSignatures()
+	old := ed25519.NewKeyFromSeed(read(t, filepath.Join(keys, "root.key")))
+	for _, key := range []ed25519.PrivateKey{old, newPrivate} {
+		signer, err := signature.LoadSigner(key, crypto.Hash(0))
+		must(t, err)
+		_, err = root.Sign(signer)
+		must(t, err)
+	}
+	rotated := filepath.Join(repo, "metadata", "2.root.json")
+	must(t, root.ToFile(rotated, false))
+	_, err = Check(t.Context(), release, rootPath, cache)
+	must(t, err)
+	must(t, os.Remove(rotated))
+	_, err = Check(t.Context(), release, rootPath, cache)
+	must(t, err)
+	cached, err := metadata.Root().FromFile(filepath.Join(cache, "root.json"))
+	must(t, err)
+	if cached.Signed.Version != 2 {
+		t.Fatal("old bundled root replaced rotated root")
+	}
+	stampPath := filepath.Join(repo, "metadata", "timestamp.json")
+	stamp, err := metadata.Timestamp().FromFile(stampPath)
+	must(t, err)
+	stamp.Signed.Expires = time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	data, err := sign(publisher{root: root, keys: keys}, metadata.TIMESTAMP, stamp)
+	must(t, err)
+	must(t, writeAtomic(stampPath, data))
+	if _, err := Check(t.Context(), release, rootPath, t.TempDir()); model.Code(err) != "expired" {
+		t.Fatalf("expired timestamp: %v", err)
+	}
+	must(t, Publish(repo, keys, nil, 0, false))
+	_, err = Check(t.Context(), release, rootPath, cache)
+	must(t, err)
+}
+
+func TestTransferLimits(t *testing.T) {
+	origin := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "http://example.invalid/", http.StatusFound)
+		case "/large":
+			_, _ = io.WriteString(w, "too large")
+		default:
+			t.Errorf("unexpected request: %v", r.URL)
+		}
+	}))
+	s, err := repositorySource(origin, false)
+	must(t, err)
+	f := fetcher{t.Context(), s}
+	if _, err := f.DownloadFile(origin+"/redirect", 100, 0); model.Code(err) != "untrusted" {
+		t.Fatalf("accepted downgrade redirect: %v", err)
+	}
+	if _, err := f.DownloadFile(origin+"/large", 2, 0); err == nil {
+		t.Fatal("accepted oversized metadata")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.open(ctx, origin+"/cancel"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"http://example.org", "https://user@example.org", "/tmp/untrusted"} {
+		if _, err := repositorySource(bad, false); err == nil {
+			t.Fatal("unsafe feed accepted")
+		}
+	}
+}
+
+func TestPublisherLockAndKeyLocation(t *testing.T) {
+	repo, keys := t.TempDir(), t.TempDir()
+	if err := Init(repo, filepath.Join(repo, "keys")); err == nil {
+		t.Fatal("keys inside repository")
+	}
+	repo = t.TempDir()
+	must(t, Init(repo, keys))
+	lock, err := lockDirectory(repo)
+	must(t, err)
+	defer lock.Close()
+	if err := Publish(repo, keys, nil, 0, false); model.Code(err) != "busy" {
+		t.Fatalf("concurrent publication: %v", err)
+	}
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "exclude": [".git/**", ".godot/**", ".gdkit/**"],
+  "header": [
+    "Copyright (c) 2026 Cafecito Games LLC",
+    "SPDX-License-Identifier: MIT"
+  ]
+}

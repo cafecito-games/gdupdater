@@ -1,0 +1,40 @@
+# gdkit:license:begin
+# Copyright (c) 2026 Cafecito Games LLC
+# SPDX-License-Identifier: MIT
+# gdkit:license:end
+
+@tool
+extends EditorExportPlugin
+## Writes the external compatibility stamp for opted-in direct Linux exports.
+
+
+func _get_name() -> String:
+	return "GDUpdater"
+
+
+func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _flags: int) -> void:
+	var preset: EditorExportPreset = get_export_preset()
+	if preset == null or not features.has("linux") or not features.has("x86_64"):
+		return
+	if not preset.get_custom_features().split(",").has("gdupdater_direct"):
+		return
+	var config: ConfigFile = ConfigFile.new()
+	if config.load("res://addons/gdupdater/plugin.cfg") != OK:
+		push_error("Missing GDUpdater plugin.cfg. Reinstall the addon.")
+		return
+	var stamp: Dictionary[String, String] = {
+		"version": str(config.get_value("plugin", "version")),
+		"preset": preset.get_preset_name(),
+		"target": "linux-x86_64",
+	}
+	var file: FileAccess = FileAccess.open(
+			path.get_base_dir().path_join("gdupdater-export.json"),
+			FileAccess.WRITE
+	)
+	if file == null or not file.store_line(JSON.stringify(stamp)):
+		push_error("GDUpdater could not write the export stamp. Check export permissions.")
+
+
+func _export_file(path: String, _type: String, _features: PackedStringArray) -> void:
+	if path.begins_with("res://addons/gdupdater/editor/"):
+		skip()

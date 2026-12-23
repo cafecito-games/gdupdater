@@ -1,0 +1,8 @@
+game_id = "org.example.orchard"
+name = "Orchard"
+
+[channels.stable]
+feed = "https://downloads.example.org/orchard/stable/"
+
+[targets.linux-x86_64]
+entrypoint = "orchard.x86_64"

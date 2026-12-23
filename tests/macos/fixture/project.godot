@@ -1,0 +1,37 @@
+; Standalone bundle exchange probe. Never publish these exports to a feed.
+config_version=5
+
+[application]
+
+config/name="Orchard"
+config/version="0.6.0"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+run/main_scene="res://probe.tscn"
+run/max_fps=60
+config/use_custom_user_dir=true
+config/custom_user_dir_name="org.example.gdupdater.OrchardTrial"
+
+[debug]
+
+gdscript/warnings/directory_rules={}
+gdscript/warnings/untyped_declaration=2
+gdscript/warnings/unsafe_property_access=2
+gdscript/warnings/unsafe_method_access=2
+gdscript/warnings/unsafe_cast=2
+gdscript/warnings/unsafe_call_argument=2
+gdscript/warnings/unsafe_void_return=2
+gdscript/warnings/inference_on_variant=2
+gdscript/warnings/unused_signal=2
+gdscript/warnings/unused_variable=2
+gdscript/warnings/unused_parameter=2
+gdscript/warnings/unused_private_class_variable=2
+
+[display]
+
+window/size/viewport_width=440
+window/size/viewport_height=240
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

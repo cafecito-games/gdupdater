@@ -1,0 +1,199 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+// Package model defines the v1 on-disk formats shared by the publisher and runtime.
+package model
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	// Version is shared by the CLI, launcher, helper and export stamp.
+	Version = "0.1.0-dev"
+	// MaxPackage bounds the authenticated compressed payload length in bytes.
+	MaxPackage int64 = 4 << 30
+	// Target is the platform of this development slice.
+	Target = "linux-x86_64"
+)
+
+// Release identifies a prepared build. Feed is the pinned repository base URL.
+type Release struct {
+	Schema            int    `json:"schema"`
+	GameID            string `json:"game_id"`
+	Channel           string `json:"channel"`
+	Target            string `json:"target"`
+	Build             int    `json:"build"`
+	Version           string `json:"version"`
+	Feed              string `json:"feed"`
+	Entrypoint        string `json:"entrypoint"`
+	BootstrapProtocol int    `json:"bootstrap_protocol"`
+}
+
+// Selector names the one confirmed build within an installation.
+type Selector struct {
+	Schema  int    `json:"schema"`
+	GameID  string `json:"game_id"`
+	Channel string `json:"channel"`
+	Target  string `json:"target"`
+	Build   int    `json:"build"`
+}
+
+// Selector returns the stable launcher's view of r.
+func (r Release) Selector() Selector {
+	return Selector{1, r.GameID, r.Channel, r.Target, r.Build}
+}
+
+// Record describes the two publisher artifacts. Paths are relative to the record on disk.
+type Record struct {
+	Release       Release `json:"release"`
+	Payload       string  `json:"payload"`
+	SHA256        string  `json:"sha256"`
+	Size          int64   `json:"size"`
+	Initial       string  `json:"initial"`
+	InitialSHA256 string  `json:"initial_sha256"`
+	InitialSize   int64   `json:"initial_size"`
+	Notes         string  `json:"notes,omitempty"`
+}
+
+var (
+	gameID  = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
+	channel = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+)
+
+// Validate rejects an invalid selector without using any values as paths.
+func (s Selector) Validate() error {
+	if s.Schema != 1 || s.Target != Target || s.Build < 1 || s.Build > 2147483647 ||
+		len(s.GameID) > 253 || !gameID.MatchString(s.GameID) || !channel.MatchString(s.Channel) {
+		return errors.New("unsupported installation identity or build")
+	}
+	return nil
+}
+
+// Validate checks the release contract before use by any component.
+func (r Release) Validate() error {
+	if err := r.Selector().Validate(); err != nil {
+		return err
+	}
+	if r.Schema != 1 || r.BootstrapProtocol != 1 {
+		return errors.New("unsupported schema or bootstrap protocol")
+	}
+	if strings.TrimSpace(r.Version) == "" || len(r.Version) > 256 || strings.IndexFunc(r.Version, unicode.IsControl) >= 0 {
+		return errors.New("invalid display version")
+	}
+	if !fs.ValidPath(r.Entrypoint) || r.Entrypoint == "." || len(r.Entrypoint) > 255 || strings.Contains(r.Entrypoint, "/") || strings.ContainsAny(r.Entrypoint, "\\:") ||
+		strings.IndexFunc(r.Entrypoint, unicode.IsControl) >= 0 {
+		return errors.New("invalid relative entry point")
+	}
+	u, err := url.Parse(r.Feed)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(r.Feed, "#") || !strings.HasSuffix(r.Feed, "/") || len(r.Feed) > 2048 {
+		return errors.New("feed must be an HTTPS base URL with a trailing slash and no credentials, query or fragment")
+	}
+	return nil
+}
+
+// SameInstall compares the immutable scope of two validated releases.
+func (r Release) SameInstall(other Release) bool {
+	return r.GameID == other.GameID && r.Channel == other.Channel && r.Target == other.Target && r.Feed == other.Feed
+}
+
+// Package returns the logical TUF target for this validated release.
+func (r Release) Package() string {
+	return fmt.Sprintf("builds/%s/%d/payload.tar.gz", r.Target, r.Build)
+}
+
+// Read decodes a single, bounded UTF-8 JSON document without unknown fields.
+func Read(path string, dst any) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > limit || !utf8.Valid(data) || !json.Valid(data) {
+		return errors.New("invalid or oversized JSON document")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
+}
+
+// Write atomically replaces a JSON file and syncs its containing directory.
+func Write(path string, value any) error {
+	parent := filepath.Dir(path)
+	f, err := os.CreateTemp(parent, ".gdupdater-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(value)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return SyncDir(parent)
+}
+
+// SyncDir persists completed changes to directory entries.
+func SyncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+type problem struct {
+	code string
+	error
+}
+
+func (p problem) Unwrap() error { return p.error }
+
+// Error tags a failure for safe reporting to the game. A nil error stays nil.
+func Error(code string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return problem{code, err}
+}
+
+// Code returns the public failure code without exposing the underlying diagnostic.
+func Code(err error) string {
+	switch {
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return "no_space"
+	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
+		return "not_writable"
+	}
+	if p, ok := errors.AsType[problem](err); ok {
+		return p.code
+	}
+	return "helper_failed"
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "godot_version": "4.7",
+  "exclude": [".git/**", ".godot/**", ".gdkit/**"],
+  "enable": [
+    "inconsistent-return-statements",
+    "require-argument-type",
+    "require-return-type",
+    "require-signal-argument-type",
+    "require-typed-collection",
+    "require-typed-loop-variable",
+    "require-variable-type",
+    "unused-private-member"
+  ],
+  "missing-docstring": ["class", "const", "enum", "func", "signal", "var"]
+}

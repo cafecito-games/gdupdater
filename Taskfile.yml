@@ -1,0 +1,57 @@
+version: '3'
+
+env:
+  GOTOOLCHAIN: local
+
+tasks:
+  default:
+    cmds: [task --list]
+  build:
+    desc: Build the host CLI, agent and offline launcher
+    env:
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p out/bin
+      - go build -trimpath -ldflags="-s -w" -o out/bin/ ./cmd/...
+  vet:
+    desc: Check Go packages including the native integration harness
+    cmds:
+      - go vet -tags=e2e ./...
+  test:
+    desc: Run the Go unit and repository integration tests
+    cmds:
+      - go test ./...
+  race:
+    desc: Run tests under the race detector
+    cmds:
+      - go test -race ./...
+  godot:
+    desc: Run gdkit checks and Godot diagnostics in a temporary project
+    cmds:
+      - sh tests/check-godot.sh
+  format:
+    desc: Format Go and GDScript sources
+    cmds:
+      - gofmt -w cmd internal tests
+      - sh tests/check-godot.sh --format
+  check:
+    desc: Run static checks, focused tests, race detection and the build
+    cmds:
+      - test -z "$(gofmt -l cmd internal tests)"
+      - task: vet
+      - task: test
+      - task: race
+      - task: godot
+      - task: build
+  test:e2e:linux:
+    desc: Export, sign, update and recover a stock Linux GUI game under Xvfb
+    platforms: [linux/amd64]
+    deps: [build]
+    cmds:
+      - xvfb-run -a -s "-screen 0 1024x768x24" go test -v -tags=e2e -timeout=10m -count=1 ./tests
+  test:trial:windows:
+    desc: Exercise the Windows launch, trial and rollback paths with a locked DLL
+    platforms: [windows/amd64]
+    cmds:
+      - go vet -tags=e2e ./internal/wintrial ./tests/windows
+      - go test -v -count=1 -timeout=5m -tags=e2e ./tests/windows

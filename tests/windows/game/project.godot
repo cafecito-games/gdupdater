@@ -1,0 +1,35 @@
+; Dedicated Windows GUI probe using a stock release export.
+config_version=5
+
+[application]
+
+config/name="GDUpdater Windows Trial"
+run/main_scene="res://trial.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+run/max_fps=30
+
+[debug]
+
+gdscript/warnings/untyped_declaration=2
+gdscript/warnings/unsafe_property_access=2
+gdscript/warnings/unsafe_method_access=2
+gdscript/warnings/unsafe_cast=2
+gdscript/warnings/unsafe_call_argument=2
+gdscript/warnings/unsafe_void_return=2
+gdscript/warnings/inference_on_variant=2
+gdscript/warnings/unused_signal=2
+gdscript/warnings/unused_variable=2
+gdscript/warnings/unused_parameter=2
+gdscript/warnings/unused_private_class_variable=2
+gdscript/warnings/directory_rules={}
+file_logging/enable_file_logging=false
+
+[display]
+
+window/size/viewport_width=480
+window/size/viewport_height=240
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+gl_compatibility/driver.windows="opengl3"
