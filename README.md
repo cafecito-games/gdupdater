@@ -60,7 +60,10 @@ On failure, inspect the test output and `out/e2e-linux-failure.log`.
   a separate game that uses a required update on a preview channel.
 - `out/bin/gdupdater --help` lists publisher commands. Use `--json` for automation.
 
-The [Orchard sample](examples/game) links to the canonical [addon](addons/gdupdater).
+**[Orchard](examples/game)** is the tiny Godot game that exercises the
+[addon](addons/gdupdater). It shows an apple in build 41 and a pear in
+build 42, even though the version label stays the same. Only the test
+exports contain the driver that makes build 43 exit before confirmation.
 The updater treats the export's PCK and libraries as opaque files.
 The [example configuration](orchard.toml) uses a placeholder HTTPS feed.
 

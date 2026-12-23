@@ -203,7 +203,7 @@ func TestSignedMacOrchard(t *testing.T) {
 	if f.requests.Load() != count {
 		t.Fatal("network dependency during startup")
 	}
-	var previous string
+	var previous, rejected string
 	for _, next := range []int{42, 43} {
 		old := next - 1
 		publish(next)
@@ -264,6 +264,7 @@ func TestSignedMacOrchard(t *testing.T) {
 			if tx.Phase != "reported" || tx.Reason != "exit_before_confirmation" {
 				t.Fatalf("unexpected recovery: %s %s", tx.Phase, tx.Reason)
 			}
+			rejected = retained
 			prior[43].check(t, retained, id)
 			prior[41].check(t, previous, id)
 		}
@@ -275,6 +276,54 @@ func TestSignedMacOrchard(t *testing.T) {
 	}
 	f.send("quit")
 	f.expect(42, "quit")
+	waitForIdle(t, state, app)
+
+	// Separately model a lost supervisor with the broken bundle installed.
+	// Use the actual sealed pair and no feed. An invalid display driver
+	// aborts Godot before autoloads, without modifying either signed app.
+	f.offline.Store(true)
+	count = f.requests.Load()
+	require(t, macbundle.Exchange(app, rejected, id))
+	prior[43].check(t, app, id)
+	prior[42].check(t, rejected, id)
+	out := filepath.Join(runDir, "early-exit.txt")
+	run(t, "/usr/bin/open", "-n", "-W", "--stdout", out, app, "--args", "--display-driver", "orchard-startup-error")
+	message, err := os.ReadFile(out)
+	require(t, err)
+	if !bytes.Contains(message, []byte("Unknown display driver 'orchard-startup-error'")) {
+		t.Fatal("did not observe the pre-autoload engine failure")
+	}
+	events, err := os.Stat(filepath.Join(f.data, "events.jsonl"))
+	require(t, err)
+	if events.Size() != int64(f.offset) {
+		t.Fatal("unexpected game events during early exit")
+	}
+	waitForIdle(t, state, app)
+	// Follow the documented external recovery, moving the failed app aside
+	// before returning the independently verified backup to the same path.
+	aside := filepath.Join(runDir, "Failed.app")
+	prior[42].check(t, rejected, id)
+	require(t, unix.RenamexNp(app, aside, unix.RENAME_EXCL))
+	require(t, unix.RenamexNp(rejected, app, unix.RENAME_EXCL))
+	prior[42].check(t, app, id)
+	run(t, "/usr/bin/open", "-n", app)
+	f.startup(42, false)
+	f.send("quit")
+	f.expect(42, "quit")
+	waitForIdle(t, state, app)
+	if f.requests.Load() != count {
+		t.Fatal("external recovery or offline reopen requested the feed")
+	}
+	require(t, os.RemoveAll(state))
+	require(t, os.RemoveAll(runDir))
+	require(t, os.RemoveAll(f.data))
+	require(t, os.Remove(save))
+	t.Log("observed 41 → 42 → failed 43 → restored 42 with the native extension, save and trusted bundles intact")
+	t.Log("pre-autoload engine failure → external offline restore → reopened 42")
+}
+
+func waitForIdle(t *testing.T, state, app string) {
+	t.Helper()
 	lock, err := os.Open(state)
 	require(t, err)
 	defer lock.Close()
@@ -297,9 +346,4 @@ func TestSignedMacOrchard(t *testing.T) {
 			t.Fatal("game still active")
 		}
 	}
-	require(t, os.RemoveAll(state))
-	require(t, os.RemoveAll(runDir))
-	require(t, os.RemoveAll(f.data))
-	require(t, os.Remove(save))
-	t.Log("observed 41 → 42 → failed 43 → restored 42 with the native extension, save and trusted bundles intact")
 }

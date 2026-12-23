@@ -5,6 +5,13 @@ disposable Orchard tests only. It does not sign a customer game, upload a
 release, or give the updater access to Bóveda. Ordinary builds, pull requests
 and native CI need no signing identity.
 
+The App Store Connect key authenticates `notarytool` to
+[Apple’s automated notarization service](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+Apple receives a ZIP containing the five test applications and issues a
+ticket for Gatekeeper on acceptance. The workflow has no App Store upload,
+App Review, TestFlight or store listing step. The resulting test downloads
+are short-lived GitHub Actions artifacts in this public repository.
+
 ## Provisioning prompt
 
 > Provision the GitHub Actions OIDC identity `gdupdater-ci-macos` for

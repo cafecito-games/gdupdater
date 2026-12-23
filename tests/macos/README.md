@@ -173,10 +173,14 @@ Expected evidence is a rendered and confirmed 41, a rendered and confirmed
 42, a deliberate exit 23 before 43 confirms, then a rendered 42 reporting
 recovery exactly once and suppressing 43. Every launch must see its matching
 GDExtension build, resource and original save. The journal must record
-`exit_before_confirmation`, and the prior signed 41 and failed 43 must
-remain independently verifiable until test cleanup. This exercises an early
-game exit through the driver. A native crash before addon initialization is
-still a distinct scenario.
+`exit_before_confirmation`. The test verifies both the previous signed 41
+and the retained failed 43. In a separate exercise it exchanges the sealed
+apps again with no supervisor and the feed offline. A deliberately invalid
+display driver causes Godot to abort before any autoload can run. The test
+checks Godot's diagnostic and the lack of game events, moves the failed
+bundle aside, restores the verified 42 at the original location and checks
+that it renders again with the same save. This simulates a fatal startup
+error without altering signed code or corrupting the runtime.
 
 Success removes the temporary run, its installation-specific support state,
 and the harness's own `run/` and `save.txt` in

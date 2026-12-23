@@ -30,6 +30,13 @@ PCK in 42. Branding uses a PNG directory icon for file managers that support
 `.DirIcon`. Linux launchers are static Go executables. Ubuntu 24.04 is the
 tested baseline for the stock game and the small C library.
 
+At commit `48c3086`, the [Linux](https://github.com/cafecito-games/gdupdater/actions/runs/51388818575)
+and [Windows](https://github.com/cafecito-games/gdupdater/actions/runs/51388818180)
+GUI trials also compared the installed agents byte for byte. Build 42 ran
+a replacement helper. The retired native library was absent from 42 and
+still present in the retained 41. Both machines observed
+41 → 42 → 42 offline → 43 (exit 23) → 42.
+
 ## Signed Windows game
 
 The [Windows CI run](https://github.com/cafecito-games/gdupdater/actions/runs/51385045225)
@@ -66,6 +73,12 @@ team ID. These applications were never submitted to Apple.
 [Linux CI](https://github.com/cafecito-games/gdupdater/actions/runs/51385045034)
 passed the release panel, standalone publisher, clean consumer and GPM
 checks, then attested the commit-specific preview downloads.
+
+For the [`48c3086` preview](https://github.com/cafecito-games/gdupdater/actions/runs/51388818575/artifacts/17687206957),
+an independent download on Apple Silicon matched all nine entries in
+`SHA256SUMS`. GitHub CLI verified the [provenance](https://github.com/cafecito-games/gdupdater/attestations/85926756)
+for that manifest against the repository and full source commit. The
+attestation lists all ten files. GitHub Actions downloads expire.
 
 - `task test:editor` passed locally with the same release inputs as the CLI.
   The prepared trees, archives and release records compared byte for byte.
