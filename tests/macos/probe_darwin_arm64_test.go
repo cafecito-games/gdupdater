@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-//go:build e2e
+//go:build e2e || macsigned
 
 package macos_test
 

@@ -40,12 +40,19 @@ func _run() -> void:
 		var status: Label = _panel.find_child("ToolStatus", true, false) as Label
 		assert("Reinstall" in status.text and "0.1.0-dev" in status.text)
 		assert(_button("check_prepare").disabled and not _button("ReviewSetup").disabled)
+		await _register_checks()
 	else:
 		await _release_checks()
+	var registered: String = str(ProjectSettings.get_setting("autoload/GameUpdater"))
+	assert(registered.begins_with("*"))
+	var path: String = registered.trim_prefix("*")
+	if path.begins_with("uid://"):
+		path = ResourceUID.uid_to_path(path)
+	assert(path == original.trim_prefix("*"))
 	EditorInterface.set_plugin_enabled("gdupdater", false)
 	await get_tree().process_frame
 	assert(not is_instance_valid(_panel))
-	assert(_menu(false) == 0 and ProjectSettings.get_setting("autoload/GameUpdater") == original)
+	assert(_menu(false) == 0 and ProjectSettings.get_setting("autoload/GameUpdater") == registered)
 	print("GDUpdater editor checks passed")
 	get_tree().quit()
 
@@ -107,6 +114,7 @@ func _setup_checks(original: String) -> void:
 	ProjectSettings.set_setting("autoload/GameUpdater", original)
 	ProjectSettings.clear("gdupdater/enabled")
 	ProjectSettings.clear("gdupdater/enabled.gdupdater_direct")
+	assert(ProjectSettings.save() == OK)
 	_panel.hide()
 	assert(_menu(true) == 1)
 	await get_tree().create_timer(1.1).timeout
@@ -122,6 +130,24 @@ func _setup_checks(original: String) -> void:
 	assert(ProjectSettings.get_setting("gdupdater/enabled") == false)
 	assert(ProjectSettings.get_setting("gdupdater/enabled.gdupdater_direct") == true)
 	await get_tree().create_timer(1.1).timeout
+
+
+func _register_checks() -> void:
+	# Only the disposable test project exercises a first registration.
+	remove_autoload_singleton("GameUpdater")
+	assert(ProjectSettings.save() == OK)
+	_panel.hide()
+	assert(_menu(true) == 1)
+	await get_tree().create_timer(1.1).timeout
+	assert(not _button("Register").disabled)
+	_button("Register").button_pressed = true
+	_button("ReviewSetup").pressed.emit()
+	var confirm: ConfirmationDialog = _dialog("ConfirmSetup")
+	assert(confirm.visible and not ProjectSettings.has_setting("autoload/GameUpdater"))
+	confirm.hide()
+	confirm.confirmed.emit()
+	assert(_button("Register").disabled)
+	assert(ProjectSettings.has_setting("autoload/GameUpdater"))
 
 
 func _release_checks() -> void:

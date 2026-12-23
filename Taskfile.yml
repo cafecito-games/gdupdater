@@ -17,7 +17,7 @@ tasks:
   vet:
     desc: Check Go packages including the native integration harness
     cmds:
-      - go vet -tags=e2e ./...
+      - go vet -tags=e2e,distribution,macsigned ./...
   test:
     desc: Run the Go unit and repository integration tests
     cmds:
@@ -99,3 +99,8 @@ tasks:
     platforms: [darwin/arm64]
     cmds:
       - go test -v -count=1 -tags=macsigned -timeout=20m -run '^TestSignedMacOrchard$' ./tests/macos
+  build:deploy:
+    desc: Build the optional static webroot publisher for Linux or macOS
+    platforms: [linux/amd64, darwin/arm64]
+    cmds:
+      - go build -trimpath -o out/bin/gdupdater-deploy ./cmd/gdupdater-deploy

@@ -79,6 +79,7 @@ func _fingerprint() -> String:
 	return JSON.stringify(
 			[
 				autoloads,
+				FileAccess.get_sha256("res://project.godot"),
 				ProjectSettings.get_setting(_BASE, null),
 				ProjectSettings.get_setting(_OVERRIDE, null),
 				FileAccess.get_sha256(_PRESETS) if FileAccess.file_exists(_PRESETS) else "",

@@ -1,0 +1,34 @@
+# Copy to .github/workflows/ after preparing a dedicated deployment runner.
+# The stable environment supplies the paths and URL in docs/hosting.md.
+name: Deploy the signed stable feed
+on:
+  workflow_dispatch:
+    inputs:
+      expected:
+        description: SHA-256 of the last deployed timestamp, or empty for first use
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: orchard-stable
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment: orchard-stable
+    runs-on: [self-hosted, linux, orchard-deploy]
+    timeout-minutes: 60
+    steps:
+      - name: Publish approved repository and verify over HTTPS
+        shell: bash
+        env:
+          REPOSITORY: ${{ vars.REPOSITORY }}
+          WEBROOT: ${{ vars.WEBROOT }}
+          TRUST_ROOT: ${{ vars.TRUST_ROOT }}
+          FEED_URL: ${{ vars.FEED_URL }}
+          EXPECTED: ${{ inputs.expected }}
+        run: |
+          /usr/local/bin/gdupdater-deploy \
+            --repository "$REPOSITORY" --webroot "$WEBROOT" \
+            --root "$TRUST_ROOT" --origin "$FEED_URL" --expected "$EXPECTED"

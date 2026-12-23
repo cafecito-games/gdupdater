@@ -25,7 +25,8 @@ opted-in export with the exact shipped addon version.
 ```
 
 Prepare the export with the [publisher CLI](publishing.md). Ship the whole
-initial archive and direct players to the game-named outer executable.
+initial archive. Players start the game-named outer executable on Linux and
+Windows, or the signed app on macOS.
 Running from the editor, an ordinary unprepared export or an externally
 managed build leaves the addon disabled.
 
@@ -87,6 +88,9 @@ release during an active session. Recheck the safe point before authorizing.
 | launch_failed | Use the retained confirmed build and contact the publisher. |
 
 ## Recovery
+
+See [offline recovery](recovery.md) for each platform, including a Mac
+that cannot start after an interrupted exchange.
 
 The helper waits up to 30 seconds for actual old-process exit. After starting
 a candidate it allows 90 seconds to confirm. It never force-quits the game.

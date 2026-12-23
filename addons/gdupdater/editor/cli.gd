@@ -65,7 +65,9 @@ func _repair() -> String:
 
 
 func _process(_delta: float) -> void:
-	# Continue draining even after an oversized response to let the CLI finish.
+	# Observe exit before draining: a child can write and exit between a read
+	# and the status check. Drain oversized replies too so the CLI can finish.
+	var running: bool = OS.is_process_running(_pid)
 	var out_chunk: PackedByteArray = _pipe.get_buffer(65536)
 	var err_chunk: PackedByteArray = _stderr.get_buffer(65536)
 	if _out.size() + _err.size() + out_chunk.size() + err_chunk.size() <= _LIMIT:
@@ -73,7 +75,7 @@ func _process(_delta: float) -> void:
 		_err.append_array(err_chunk)
 	else:
 		_oversize = true
-	if OS.is_process_running(_pid) or not out_chunk.is_empty() or not err_chunk.is_empty():
+	if running or not out_chunk.is_empty() or not err_chunk.is_empty():
 		return
 	_pipe.close()
 	_stderr.close()

@@ -1,19 +1,32 @@
-# GDUpdater
+<p align="center">
+  <a href="docs/assets/patchy.svg"><img src="docs/assets/patchy.svg" width="192" height="192" alt="Patchy, GDUpdater’s robotic flying squirrel mascot, gliding with a game controller"></a>
+</p>
+
+<h1 align="center">GDUpdater</h1>
 
 GDUpdater lets a directly distributed Godot game check a signed HTTPS feed,
 download a complete build and restart at a safe point chosen by the game.
 The player starts the same executable after every update. An unsuccessful
 trial leaves the previous game selected.
 
-**Development preview.** A stock Linux x86-64 GUI export has completed a
-signed upgrade, offline reopen and rollback. Windows and Apple Silicon have
-separate native test probes. Neither is a supported distribution target yet.
-Keep signing credentials and production feeds away from the test fixtures.
+**Development preview for Godot 4.7.2.** The publisher signs releases
+with The Update Framework (TUF). The player needs neither Go nor the
+Godot editor. Keep production signing credentials away from the fixtures.
+
+| Target | Format | Verified behavior |
+| --- | --- | --- |
+| Linux x86-64 | Folder in a tar.gz | Signed update, offline reopen and rollback with embedded and external PCKs |
+| Windows x86-64 | Folder in a ZIP | Signed GUI update, native DLL replacement and rollback from a Unicode path |
+| macOS arm64 | Application bundle in a ZIP | APFS exchange, process supervision and recovery probes. Developer ID, notarization and Gatekeeper acceptance remain open. |
+
+[Install with GPM or manually](docs/install.md) · [Configure the editor](docs/editor.md) ·
+[Integrate the runtime](docs/runtime.md) · [Publish](docs/publishing.md) ·
+[Host a feed](docs/hosting.md) · [Recover offline](docs/recovery.md)
 
 ## Run the Linux demonstration
 
 Use Linux x86-64 with Go 1.26, Task 3, stock Godot 4.7.2 and its matching
-Linux release template, Cafecito Games gdkit 0.17, Xvfb, xauth, Mesa and tar.
+Linux release template, Cafecito Games gdkit 0.17, GCC, Xvfb, xauth, Mesa and tar.
 The optional installer below uses curl and unzip and puts pinned tools in a
 new local directory. It leaves other Godot installations alone.
 
@@ -41,13 +54,17 @@ On failure, inspect the test output and `out/e2e-linux-failure.log`.
 - `task test`, `task race` and `task vet` check the Go code.
 - `task godot` checks strict GDScript, licensing, runtime and export behavior.
 - `task format` runs gofmt and gdkit's managed header and formatting commands.
+- `task test:editor` compares a real editor release to the headless CLI.
+- `task dist` builds all desktop tools, checksums, the manual archive and
+  GPM 0.6.0 slices on Linux. `task test:dist` installs them and runs Beacon,
+  a separate game that uses a required update on a preview channel.
 - `out/bin/gdupdater --help` lists publisher commands. Use `--json` for automation.
 
 The [Orchard sample](examples/game) links to the canonical [addon](addons/gdupdater).
 The updater treats the export's PCK and libraries as opaque files.
 The [example configuration](orchard.toml) uses a placeholder HTTPS feed.
 
-Read the [integration guide and API](docs/runtime.md), [publisher
-instructions](docs/publishing.md) and [native test evidence](docs/validation.md).
+See [native test evidence and remaining gates](docs/validation.md) and
+[private security reporting](SECURITY.md).
 
 Licensed under the [MIT License](LICENSE) by Cafecito Games LLC.

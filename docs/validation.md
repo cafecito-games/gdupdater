@@ -23,6 +23,24 @@ The development baseline is Ubuntu 24.04. Older distributions have not been
 qualified. Local leases cover one active launch per installation. Use the
 public launcher for every start.
 
+The [native extension run](https://github.com/cafecito-games/gdupdater/actions/runs/51381652168)
+also observed a GDExtension reporting the build number for each startup.
+The test deliberately alternates an embedded PCK in 41 and 43 with a sibling
+PCK in 42. Branding uses a PNG directory icon for file managers that support
+`.DirIcon`. Linux launchers are static Go executables. Ubuntu 24.04 is the
+tested baseline for the stock game and the small C library.
+
+## Signed Windows game
+
+The [Windows CI run](https://github.com/cafecito-games/gdupdater/actions/runs/51385045225)
+passed the same signed game scenario and recovery through the stable GUI
+entry point, including the real DLL and sibling PCK. It also passed
+`TestAuthenticodePublisher` with a native signed tool and rejected a
+different publisher pin. The Orchard builds themselves were signed via TUF.
+They did not use a commercial Authenticode certificate. Run
+`task test:e2e:windows` with the [Windows setup](../tests/windows/README.md),
+PowerShell 7, a signed host tool and a MinGW x64 C compiler on PATH.
+
 ## Native probes
 
 The [Windows probe](../tests/windows/README.md) separately exercises GUI
@@ -34,6 +52,35 @@ On Apple Silicon running macOS 26.5.2 with Go 1.26.2, all three
 directories on local APFS exchanged paths and exchanged back. The trust
 checks rejected unsigned apps. This leaves the Developer ID, notarization,
 quarantine and Gatekeeper tests open. See [the Mac procedure](../tests/macos/README.md).
+
+The [Apple Silicon job](https://github.com/cafecito-games/gdupdater/actions/runs/51385045153)
+runs Go checks with no signing credentials. A separate desktop probe on a
+Mac passed LaunchServices delivery of the trial marker, process exit and
+lease handoff. The stock editor exported builds 41, 42 and 43 on that Mac,
+each with a different compiled native library. The CLI prepared all three
+unsealed applications using an isolated stock template and a placeholder
+team ID. These applications were never submitted to Apple.
+
+## Publisher, editor and reuse
+
+[Linux CI](https://github.com/cafecito-games/gdupdater/actions/runs/51385045034)
+passed the release panel, standalone publisher, clean consumer and GPM
+checks, then attested the commit-specific preview downloads.
+
+- `task test:editor` passed locally with the same release inputs as the CLI.
+  The prepared trees, archives and release records compared byte for byte.
+  A conflicting global executable was ignored. Missing local tools left
+  project setup available with repair instructions.
+- `task test:dist` installed the manual archive and GPM slices. The separate
+  Beacon project ran a required 8 → 15 update on a preview feed with an
+  unchanged version label. Publication ran after removing the source tree,
+  with the standalone tool and an empty PATH. Managed and unprepared
+  exports remained inactive.
+- The Go suite exercises an expired timestamp, key rotation followed by
+  another release, replay, independent target updates and renewal. Process
+  tests exercise interrupted recovery, stale and late receipts, repeated
+  crashes and lease reclamation. The [hosting tests](hosting.md) use a
+  temporary HTTPS server and cut off deployment after each write.
 
 ## Release gates
 
