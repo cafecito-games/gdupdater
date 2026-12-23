@@ -47,6 +47,10 @@ func _process(_delta: float) -> void:
 	if not FileAccess.file_exists(path):
 		return
 	var command: String = FileAccess.get_file_as_string(path).strip_edges()
+	# Another process can briefly hold a file that was just moved into place.
+	# An unreadable command is read again on the next frame.
+	if command.is_empty():
+		return
 	if DirAccess.remove_absolute(path) != OK:
 		_quit(24)
 		return
