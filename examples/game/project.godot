@@ -45,4 +45,6 @@ enabled.gdupdater_direct=true
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
+gl_compatibility/driver.windows="opengl3_angle"
+gl_compatibility/fallback_to_native.windows=false
 environment/defaults/default_clear_color=Color(0.0706, 0.141, 0.11, 1)

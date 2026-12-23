@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-//go:build linux && amd64 && e2e
+//go:build (linux || windows) && amd64 && e2e
 
 package tests
 
@@ -69,7 +69,7 @@ func localHTTPS(t *testing.T, dir string) *origin {
 			other.ServeHTTP(w, r)
 			return
 		case slow:
-			if strings.HasSuffix(r.URL.Path, "payload.tar.gz") {
+			if strings.HasSuffix(r.URL.Path, "payload."+archiveSuffix) {
 				o.blocked.Store(true)
 				select {
 				case <-r.Context().Done():
@@ -78,7 +78,7 @@ func localHTTPS(t *testing.T, dir string) *origin {
 				return
 			}
 		case corrupt:
-			if strings.HasSuffix(r.URL.Path, "payload.tar.gz") {
+			if strings.HasSuffix(r.URL.Path, "payload."+archiveSuffix) {
 				// Mutate one byte without changing the signed length.
 				primary.ServeHTTP(&mutatingWriter{ResponseWriter: w}, r)
 				return

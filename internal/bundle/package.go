@@ -13,16 +13,19 @@ import (
 	"github.com/cafecito-games/gdupdater/internal/model"
 )
 
-const (
-	initialFile = "initial.tar.gz"
-	payloadFile = "payload.tar.gz"
-	recordFile  = "record.json"
-)
+const recordFile = "record.json"
+
+func archiveNames(target string) (string, string) {
+	if target == model.Windows {
+		return "initial.zip", "payload.zip"
+	}
+	return "initial.tar.gz", "payload.tar.gz"
+}
 
 // Package produces deterministic first-install and update archives from
 // the same prepared tree, plus a portable release record for publication.
 func Package(input, output, notes string) (model.Record, error) {
-	record := model.Record{Initial: initialFile, Payload: payloadFile, Notes: notes}
+	record := model.Record{Notes: notes}
 	if len(notes) > 8<<10 {
 		return record, errors.New("release notes exceed 8 KiB")
 	}
@@ -33,12 +36,14 @@ func Package(input, output, notes string) (model.Record, error) {
 	if err != nil {
 		return record, err
 	}
+	target := record.Release.Target
+	record.Initial, record.Payload = archiveNames(target)
 	err = stage(output, func(tmp string) error {
-		record.SHA256, record.Size, err = archive(version, filepath.Join(tmp, payloadFile))
+		record.SHA256, record.Size, err = archive(version, filepath.Join(tmp, record.Payload), record.Release)
 		if err != nil {
 			return err
 		}
-		record.InitialSHA256, record.InitialSize, err = archive(input, filepath.Join(tmp, initialFile))
+		record.InitialSHA256, record.InitialSize, err = archive(input, filepath.Join(tmp, record.Initial), record.Release)
 		if err != nil {
 			return err
 		}
@@ -61,9 +66,6 @@ func checkLayout(input string, release *model.Release) (string, error) {
 	dir := filepath.Join(input, name)
 	game := filepath.Join(dir, "game")
 	if err := contents(dir, 2); err != nil {
-		return "", err
-	}
-	if err := executable(filepath.Join(dir, name)); err != nil {
 		return "", err
 	}
 	if err := contents(game, 3); err != nil {
@@ -92,6 +94,12 @@ func checkLayout(input string, release *model.Release) (string, error) {
 	}
 	if s != release.Selector() {
 		return "", errors.New("selector disagrees with prepared release")
+	}
+	if err := release.Validate(); err != nil {
+		return "", err
+	}
+	if err := executable(filepath.Join(dir, binaryName(name, release.Target)), release.Target, release.Publisher); err != nil {
+		return "", err
 	}
 	return version, CheckTree(version, *release)
 }
@@ -131,6 +139,7 @@ func ReadRecord(dir string) (model.Record, error) {
 	if err := readJSON(filepath.Join(abs, recordFile), &r); err != nil {
 		return r, err
 	}
+	initialFile, payloadFile := archiveNames(r.Release.Target)
 	if r.Initial != initialFile || r.Payload != payloadFile {
 		return r, errors.New("unexpected archive names in release record")
 	}

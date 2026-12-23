@@ -128,7 +128,7 @@ func refresh(ctx context.Context, s source, rootFile, cache string) (result *cli
 		// go-tuf v2.4.2 replaces files atomically but does not sync them.
 		// Establish durability before returning any target to the caller.
 		for _, role := range metadata.TOP_LEVEL_ROLE_NAMES {
-			f, err := os.Open(filepath.Join(cache, role+".json"))
+			f, err := os.OpenFile(filepath.Join(cache, role+".json"), os.O_RDWR, 0)
 			if err != nil {
 				return nil, err
 			}

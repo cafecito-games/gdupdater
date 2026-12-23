@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+//go:build linux && amd64
+
 package feed
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -18,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -74,7 +78,7 @@ func fixture(t *testing.T, root string, release model.Release, resource string) 
 }
 
 func sample(origin string) model.Release {
-	return model.Release{GameID: "org.example.orchard", Channel: "stable", Schema: 1, Target: model.Target,
+	return model.Release{GameID: "org.example.orchard", Channel: "stable", Schema: 1, Target: model.Linux,
 		Entrypoint: "orchard", Version: "0.6.0", Feed: origin + "/", BootstrapProtocol: 1, Build: 42}
 }
 
@@ -329,5 +333,65 @@ func TestPublisherLockAndKeyLocation(t *testing.T) {
 	defer lock.Close()
 	if err := Publish(repo, keys, nil, 0, false); model.Code(err) != "busy" {
 		t.Fatalf("concurrent publication: %v", err)
+	}
+}
+
+// Windows uses an independently authenticated per-architecture release. A
+// single-platform publish must not remove or repoint a sibling architecture.
+func TestIndependentTargets(t *testing.T) {
+	repo, keys := t.TempDir(), t.TempDir()
+	must(t, Init(repo, keys))
+	root := filepath.Join(keys, "root.json")
+	linux := sample("https://example.org")
+	win := linux
+	win.Target = model.Windows
+	win.Entrypoint = "orchard.exe"
+	win.Build = 17
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "gui.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-ldflags=-s -w -H=windowsgui", "-o", exe, "../../cmd/gdupdater-boot")
+	build.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build GUI: %v %s", err, out)
+	}
+	binary := read(t, exe)
+	data, err := json.Marshal(win)
+	must(t, err)
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	for _, member := range []struct {
+		name string
+		data []byte
+	}{
+		{"release.json", data}, {"root.json", read(t, root)}, {"orchard.exe", binary}, {"gdupdater-agent.exe", binary},
+	} {
+		w, err := z.Create(member.name)
+		must(t, err)
+		_, err = w.Write(member.data)
+		must(t, err)
+	}
+	must(t, z.Close())
+	archive := filepath.Join(dir, "payload.zip")
+	must(t, os.WriteFile(archive, buf.Bytes(), 0600))
+	sum := sha256.Sum256(buf.Bytes())
+	digest := hex.EncodeToString(sum[:])
+	record := model.Record{Release: win, Initial: archive, Payload: archive, SHA256: digest, InitialSHA256: digest, Size: int64(buf.Len()), InitialSize: int64(buf.Len())}
+	must(t, Publish(repo, keys, []model.Record{record, fixture(t, root, linux, "apple")}, 10, false))
+	linux.Build = 56
+	must(t, Publish(repo, keys, []model.Record{fixture(t, root, linux, "pear")}, 52, false))
+	must(t, Verify(t.Context(), repo, root))
+	src, err := repositorySource(repo, true)
+	must(t, err)
+	c, err := refresh(t.Context(), src, root, "")
+	must(t, err)
+	for _, tc := range []struct {
+		release model.Release
+		minimum int
+	}{{win, 10}, {linux, 52}} {
+		candidate, err := c.candidate(descriptorName(tc.release.Target))
+		must(t, err)
+		if candidate.Release != tc.release || candidate.Minimum != tc.minimum {
+			t.Fatalf("wrong release: %+v", candidate)
+		}
 	}
 }

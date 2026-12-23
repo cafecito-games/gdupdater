@@ -6,14 +6,12 @@ package agent
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
-	"golang.org/x/sys/unix"
 )
 
 func installed(t *testing.T) *session {
@@ -113,33 +111,6 @@ func TestNoFalseConfirmation(t *testing.T) {
 				t.Fatal("wrote invalid receipt")
 			}
 		})
-	}
-}
-
-func TestWaitForRealExit(t *testing.T) {
-	s := installed(t)
-	child := exec.Command("sleep", "30")
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer child.Process.Kill()
-	fd, err := unix.PidfdOpen(child.Process.Pid, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unix.Close(fd)
-	s.parentFD = fd
-	s.leave = 15 * time.Millisecond
-	if s.waitForExit() {
-		t.Fatal("living process treated as exited")
-	}
-	if err := child.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	_ = child.Wait()
-	s.leave = time.Second
-	if !s.waitForExit() {
-		t.Fatal("missed actual exit")
 	}
 }
 

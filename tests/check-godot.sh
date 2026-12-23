@@ -57,10 +57,17 @@ grep -F 'GDUpdater runtime checks passed' "$work/output"
 
 # Exercise the actual editor hook and preset. No templates needed for PCKs.
 rm "$project/orchard_driver.gd" "$project/orchard_driver.gd.uid"
-run_godot --export-pack Linux "$work/direct.pck"
-test -s "$work/gdupdater-export.json"
-mkdir "$work/ordinary"
+for preset in Linux Windows; do
+    target=$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]')
+    mkdir "$work/$preset"
+    run_godot --export-pack "$preset" "$work/$preset/direct.pck"
+    printf '{"preset":"%s","target":"%s-x86_64","version":"0.1.0-dev"}\n' "$preset" "$target" |
+        cmp - "$work/$preset/gdupdater-export.json"
+done
 sed -i 's/^custom_features=.*/custom_features=""/' "$project/export_presets.cfg"
-run_godot --export-pack Linux "$work/ordinary/game.pck"
-test ! -e "$work/ordinary/gdupdater-export.json"
+for preset in Linux Windows; do
+    mkdir "$work/$preset/ordinary"
+    run_godot --export-pack "$preset" "$work/$preset/ordinary/game.pck"
+    test ! -e "$work/$preset/ordinary/gdupdater-export.json"
+done
 echo 'GDUpdater export checks passed'

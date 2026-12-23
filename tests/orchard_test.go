@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-//go:build linux && amd64 && e2e
+//go:build (linux || windows) && amd64 && e2e
 
 package tests
 
@@ -24,7 +24,7 @@ func TestSignedOrchard(t *testing.T) {
 	digest := f.install()
 	first := f.launch()
 	pid := f.startup(41, false)
-	f.assert(pid == first.Process.Pid, "boot did not exec the game")
+	f.assert(isWindows || pid == first.Process.Pid, "boot did not exec the game")
 	f.assert(f.requests.Load() == 0, "network activity on initial startup")
 	f.publish("repo", 42)
 	f.run(f.cli, "verify", "--repository", f.URL+"/", "--root", "repo-keys/root.json")
@@ -60,7 +60,7 @@ func TestSignedOrchard(t *testing.T) {
 	f.mode.Store(offline)
 	count := f.requests.Load()
 	reopened := f.launch()
-	f.startup(42, false)
+	reopenedPID := f.startup(42, false)
 	f.assert(count == f.requests.Load(), "offline launch attempted a request")
 	f.command("check")
 	f.assert(f.expect(42, "failed").Code == "offline", "unreachable feed not classified as offline")
@@ -106,11 +106,11 @@ func TestSignedOrchard(t *testing.T) {
 	f.command("hold_handoff")
 	f.expect(42, "handoff_ready")
 	f.assert(f.expect(42, "failed").Code == "handoff_timeout", "old game stayed open without revocation")
-	f.alive(reopened.Process.Pid)
+	f.alive(reopenedPID)
 	f.selected(42)
 	f.command("check")
 	f.assert(f.expect(42, "ready").Candidate == 43, "verified download lost after disarming")
-	f.write(filepath.Join(f.game, "state/payload.tar.gz"), "changed after staging")
+	f.write(filepath.Join(f.game, "state/payload."+archiveSuffix), "changed after staging")
 	f.command("install_and_restart")
 	f.assert(f.expect(42, "failed").Code == "untrusted", "changed archive authorized")
 	f.selected(42)

@@ -39,6 +39,7 @@ type project struct {
 	} `toml:"channels"`
 	Targets map[string]struct {
 		Entrypoint string `toml:"entrypoint"`
+		Publisher  string `toml:"publisher"`
 	} `toml:"targets"`
 }
 
@@ -57,6 +58,9 @@ func config(o Options) (string, model.Release, error) {
 	if !validPath(p.Name) || strings.Contains(p.Name, "/") || p.Name == "game" || strings.HasPrefix(p.Name, ".") {
 		return "", model.Release{}, errors.New("invalid public game name")
 	}
+	if o.Target == model.Windows && (!windowsPath(p.Name) || !windowsPath(binaryName(p.Name, o.Target)) || !windowsPath(p.Targets[o.Target].Entrypoint)) {
+		return "", model.Release{}, errors.New("invalid Windows game or entry point name")
+	}
 	if p.Icon != "" {
 		if !filepath.IsAbs(p.Icon) {
 			p.Icon = filepath.Join(filepath.Dir(o.Config), p.Icon)
@@ -69,6 +73,7 @@ func config(o Options) (string, model.Release, error) {
 		Schema: 1, BootstrapProtocol: 1, GameID: p.GameID,
 		Channel: o.Channel, Target: o.Target, Version: o.Version, Build: o.Build,
 		Entrypoint: p.Targets[o.Target].Entrypoint, Feed: p.Channels[o.Channel].Feed,
+		Publisher: p.Targets[o.Target].Publisher,
 	}
 	return p.Name, release, release.Validate()
 }
@@ -79,11 +84,18 @@ func checkExport(dir string, release model.Release) error {
 		return err
 	}
 	defer root.Close()
+	names := windowsNames{}
 	err = walk(root, func(name string, info fs.FileInfo) error {
-		switch name {
-		case stamp:
+		if release.Target == model.Windows {
+			if err := names.add(name); err != nil {
+				return err
+			}
+		}
+		if name == stamp {
 			return nil
-		case "root.json", "release.json", agent:
+		}
+		switch strings.ToLower(name) {
+		case "root.json", "release.json", agent, agent + ".exe":
 			return fmt.Errorf("reserved export name %q", name)
 		}
 		if !info.IsDir() && developerFile(name) {
@@ -101,24 +113,34 @@ func checkExport(dir string, release model.Release) error {
 	if s.Version != model.Version || s.Target != release.Target || s.Preset == "" {
 		return fmt.Errorf("expected a direct %s export with addon %s", release.Target, model.Version)
 	}
-	return executable(filepath.Join(dir, release.Entrypoint))
+	return executable(filepath.Join(dir, release.Entrypoint), release.Target, "")
 }
 
 // Check only the publisher's installed tools. Files in a game, archive or
 // download must never be run for this purpose.
-func companion(name string) (string, error) {
+func companion(name, target string) (string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(filepath.Dir(self), name)
-	if err := executable(path); err != nil {
+	dir := filepath.Dir(self)
+	if target != model.Target {
+		dir = filepath.Join(dir, "..", target)
+	}
+	path := filepath.Join(dir, binaryName(name, target))
+	if err := executable(path, target, ""); err != nil {
 		return "", err
+	}
+	var report struct{ Version, Target string }
+	if target != model.Target {
+		if err := readJSON(filepath.Join(dir, "runtime.json"), &report); err != nil || report.Version != model.Version || report.Target != target {
+			return "", fmt.Errorf("reinstall the %s runtime for GDUpdater %s", target, model.Version)
+		}
+		return path, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, "version", "--json").Output()
-	var report struct{ Version, Target string }
 	if err != nil || json.Unmarshal(out, &report) != nil || report.Version != model.Version || report.Target != model.Target {
 		return "", fmt.Errorf("reinstall %s %s for %s alongside the CLI", name, model.Version, model.Target)
 	}
@@ -142,11 +164,11 @@ func Prepare(o Options) (model.Release, error) {
 	if err != nil {
 		return release, err
 	}
-	launcher, err := companion(boot)
+	launcher, err := companion(boot, release.Target)
 	if err != nil {
 		return release, err
 	}
-	helper, err := companion(agent)
+	helper, err := companion(agent, release.Target)
 	if err != nil || o.DryRun {
 		return release, err
 	}
@@ -160,10 +182,10 @@ func Prepare(o Options) (model.Release, error) {
 		if err := os.Mkdir(filepath.Join(game, "state"), 0700); err != nil {
 			return err
 		}
-		if err := copyFile(launcher, filepath.Join(dir, name), 0755); err != nil {
+		if err := copyFile(launcher, filepath.Join(dir, binaryName(name, release.Target)), 0755); err != nil {
 			return err
 		}
-		if err := copyFile(helper, filepath.Join(build, agent), 0755); err != nil {
+		if err := copyFile(helper, filepath.Join(build, binaryName(agent, release.Target)), 0755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(build, "root.json"), root, 0644); err != nil {
@@ -224,7 +246,11 @@ func checkDestination(input, output string) error {
 	if _, err := os.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("output must be a new directory: %q", dest)
 	}
-	for dir := filepath.Dir(dest); ; dir = filepath.Dir(dir) {
+	return realParents(filepath.Dir(dest), src)
+}
+
+func realParents(start string, src os.FileInfo) error {
+	for dir := start; ; dir = filepath.Dir(dir) {
 		info, err := os.Lstat(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -232,7 +258,7 @@ func checkDestination(input, output string) error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || os.SameFile(info, src) {
+		if !info.IsDir() || reparse(info) || (src != nil && os.SameFile(info, src)) {
 			return errors.New("output must be outside the input, without symlink parents")
 		}
 		if filepath.Dir(dir) == dir {

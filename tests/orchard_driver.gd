@@ -6,14 +6,20 @@
 extends Node
 ## Copied only into isolated test exports. Drives the actual public runtime API.
 
-var _directory: String = OS.get_environment("XDG_DATA_HOME")
+var _directory: String = OS.get_environment("XDG_DATA_HOME").replace("\\", "/")
 var _fruit: String = FileAccess.get_file_as_string("res://fruit.txt").strip_edges()
+var _native_build: int = OS.get_environment("ORCHARD_NATIVE_BUILD").to_int()
 var _hold: bool
 
 
 func _ready() -> void:
 	set_process(false)
+	# A new supervisor or child must never inherit a prior library's result.
+	OS.unset_environment("ORCHARD_NATIVE_BUILD")
 	_record("startup")
+	if _native_build <= 0 or _native_build != GameUpdater.get_build():
+		_quit(26)
+		return
 	if _fruit == "crash":
 		_quit(23)
 		return
@@ -28,6 +34,8 @@ func _ready() -> void:
 	GameUpdater.up_to_date.connect(_record.bind("up_to_date"))
 	GameUpdater.recovered.connect(_on_recovered)
 	GameUpdater.handoff_ready.connect(_on_handoff)
+	# A hosted Windows desktop can minimize the game before its first frame.
+	RenderingServer.force_draw.call_deferred()
 	await RenderingServer.frame_post_draw
 	_record("usable")
 	GameUpdater.confirm_startup()
@@ -98,6 +106,7 @@ func _record(event: String, extra: Dictionary[String, Variant] = {}) -> void:
 		"event": event,
 		"pid": OS.get_process_id(),
 		"build": GameUpdater.get_build(),
+		"native_build": _native_build,
 		"resource": _fruit,
 		"sentinel": FileAccess.get_file_as_string("user://save.txt").strip_edges(),
 		"time_ms": int(Time.get_unix_time_from_system() * 1000),

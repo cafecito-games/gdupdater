@@ -5,7 +5,7 @@
 
 @tool
 extends EditorExportPlugin
-## Writes the external compatibility stamp for opted-in direct Linux exports.
+## Writes the external compatibility stamp for opted-in direct desktop exports.
 
 
 func _get_name() -> String:
@@ -14,7 +14,9 @@ func _get_name() -> String:
 
 func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _flags: int) -> void:
 	var preset: EditorExportPreset = get_export_preset()
-	if preset == null or not features.has("linux") or not features.has("x86_64"):
+	if preset == null or not features.has("x86_64"):
+		return
+	if not features.has("linux") and not features.has("windows"):
 		return
 	if not preset.get_custom_features().split(",").has("gdupdater_direct"):
 		return
@@ -25,7 +27,7 @@ func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _
 	var stamp: Dictionary[String, String] = {
 		"version": str(config.get_value("plugin", "version")),
 		"preset": preset.get_preset_name(),
-		"target": "linux-x86_64",
+		"target": "windows-x86_64" if features.has("windows") else "linux-x86_64",
 	}
 	var file: FileAccess = FileAccess.open(
 			path.get_base_dir().path_join("gdupdater-export.json"),

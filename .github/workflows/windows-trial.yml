@@ -3,11 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/windows-trial.yml'
-      - 'internal/wintrial/**'
-      - 'tests/windows/**'
-      - 'Taskfile.yml'
+  pull_request:
 
 permissions:
   contents: read
@@ -15,7 +11,7 @@ permissions:
 jobs:
   trial:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       GOTOOLCHAIN: local
     steps:
@@ -72,3 +68,14 @@ jobs:
           Write-Warning "ANGLE unavailable. Re-exporting for Vulkan with $($swift.FullName)"
           $env:GDUPDATER_SWIFTSHADER = $swift.FullName
           task test:trial:windows
+      - name: Test signed Orchard updates and recovery
+        shell: pwsh
+        run: |
+          gcc --version
+          task test:e2e:windows
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orchard-windows-diagnostics
+          path: out/e2e-windows-failure.log
+          if-no-files-found: ignore

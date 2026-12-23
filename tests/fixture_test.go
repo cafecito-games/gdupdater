@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-//go:build linux && amd64 && e2e
+//go:build (linux || windows) && amd64 && e2e
 
 package tests
 
@@ -14,14 +14,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
 )
+
+const isWindows = runtime.GOOS == "windows"
 
 type fixture struct {
 	*testing.T
@@ -88,7 +90,7 @@ func setup(t *testing.T) *fixture {
 	dir := filepath.Join(t.TempDir(), "Orchard test with spaces")
 	must(t, os.Mkdir(dir, 0700))
 	f := &fixture{T: t, origin: localHTTPS(t, dir), dir: dir}
-	f.cli, _ = filepath.Abs("../out/bin/gdupdater")
+	f.cli, _ = filepath.Abs(cliPath)
 	f.godot = os.Getenv("GODOT")
 	if f.godot == "" {
 		f.godot = "godot"
@@ -99,18 +101,18 @@ func setup(t *testing.T) *fixture {
 	must(t, err)
 	version := f.run(f.godot, "--version")
 	f.assert(strings.HasPrefix(version, "4.7.2.stable.official."), "use stock Godot 4.7.2 with matching templates, got %s", version)
-	f.record("Godot %s, GUI on X11, ephemeral HTTPS CA", version)
+	f.record("Godot %s, GUI on %s, ephemeral HTTPS CA", version, runtime.GOOS)
 	f.project = f.path("project")
 	f.data = f.path("player/data")
-	f.game = f.path("Installed Games/Orchard/game")
-	f.launcher = filepath.Join(filepath.Dir(f.game), "Orchard")
-	f.playerEnv = append(os.Environ(), "HOME="+f.path("player"), "XDG_DATA_HOME="+f.data, "XDG_CONFIG_HOME="+f.path("player/config"),
+	f.game = f.path("Installed Games 果樹園/Orchard/game")
+	f.launcher = filepath.Join(filepath.Dir(f.game), launcherName)
+	f.playerEnv = append(os.Environ(), "HOME="+f.path("player"), "APPDATA="+f.data, "LOCALAPPDATA="+f.path("player/local"), "XDG_DATA_HOME="+f.data, "XDG_CONFIG_HOME="+f.path("player/config"),
 		"XDG_CACHE_HOME="+f.path("player/cache"), "SSL_CERT_FILE="+f.ca)
 	f.write(filepath.Join(f.data, "godot/app_userdata/Orchard/save.txt"), "saved-41")
 	t.Cleanup(func() {
 		if t.Failed() {
 			// Retain only controlled diagnostic fields, never the fixture or player log.
-			name := "../out/e2e-linux-failure.log"
+			name := "../out/e2e-" + runtime.GOOS + "-failure.log"
 			if err := os.WriteFile(name, []byte(f.evidence.String()), 0600); err != nil {
 				t.Log(err)
 			} else {
@@ -129,6 +131,13 @@ func setup(t *testing.T) *fixture {
 	}
 	must(t, os.CopyFS(filepath.Join(f.project, "addons/gdupdater"), os.DirFS("../addons/gdupdater")))
 	f.copy("orchard_driver.gd", filepath.Join(f.project, "orchard_driver.gd"))
+	project := filepath.Join(f.project, "project.godot")
+	cfg, err := os.ReadFile(project)
+	must(t, err)
+	f.write(project, string(cfg)+"\n[audio]\n\ndriver/driver=\"Dummy\"\n")
+	f.run(f.godot, "--headless", "--dump-gdextension-interface")
+	f.copy("extension/orchard.gdextension", filepath.Join(f.project, "orchard.gdextension"))
+	f.native(41)
 	f.run(f.godot, "--headless", "--path", f.project, "--import")
 	sample, err := os.ReadFile("../orchard.toml")
 	must(t, err)
@@ -139,19 +148,30 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
+func (f *fixture) native(build int) {
+	source, err := filepath.Abs("extension/orchard.c")
+	must(f.T, err)
+	args := []string{"-std=c11", "-shared", "-O2", "-I.", "-DORCHARD_BUILD=" + strconv.Itoa(build), "-o", filepath.Join(f.project, nativeName), source}
+	if !isWindows {
+		args = append(args, "-fPIC")
+	}
+	f.run("gcc", args...)
+}
+
 func (f *fixture) export(build int, fruit string) {
+	f.native(build)
 	n := strconv.Itoa(build)
 	f.write(filepath.Join(f.project, "fruit.txt"), fruit+"\n")
 	// Alternate formats to prove each release is self-contained. Only the
 	// isolated test copy changes. No publisher tooling touches the PCK.
 	preset, err := os.ReadFile("../examples/game/export_presets.cfg")
 	must(f.T, err)
-	embedded := build != 42
+	embedded := !isWindows && build != 42
 	f.write(filepath.Join(f.project, "export_presets.cfg"), strings.Replace(string(preset),
 		"binary_format/embed_pck=true", "binary_format/embed_pck="+strconv.FormatBool(embedded), 1))
 	dir := f.path("export" + n)
 	must(f.T, os.Mkdir(dir, 0700))
-	f.run(f.godot, "--headless", "--path", f.project, "--export-release", "Linux", filepath.Join(dir, "orchard.x86_64"))
+	f.run(f.godot, "--headless", "--path", f.project, "--export-release", presetName, filepath.Join(dir, gameName))
 	_, err = os.Stat(filepath.Join(dir, "orchard.pck"))
 	f.assert((embedded && os.IsNotExist(err)) || (!embedded && err == nil), "wrong PCK layout for %d", build)
 	args := []string{"prepare", "--config", "orchard.toml", "--target", model.Target, "--channel", "stable",
@@ -178,8 +198,8 @@ func (f *fixture) publish(repo string, build int) {
 }
 
 func (f *fixture) install() [32]byte {
-	f.run("tar", "-xzf", "packages41/initial.tar.gz")
-	must(f.T, os.Mkdir(f.path("Installed Games"), 0700))
+	f.run("tar", "-xf", "packages41/initial."+archiveSuffix)
+	must(f.T, os.Mkdir(filepath.Dir(filepath.Dir(f.game)), 0700))
 	must(f.T, os.Rename(f.path("Orchard"), filepath.Dir(f.launcher)))
 	return f.entryDigest()
 }
@@ -230,6 +250,7 @@ type observation struct {
 	Version                                string `json:"helper_version"`
 	Failed                                 int    `json:"failed_build"`
 	Restored                               int    `json:"restored_build"`
+	NativeBuild                            int    `json:"native_build"`
 	Exit                                   int    `json:"exit_code"`
 }
 
@@ -248,6 +269,7 @@ func (f *fixture) next() observation {
 		f.offset += len(line) + 1
 		var e observation
 		must(f.T, json.Unmarshal(line, &e))
+		f.assert(e.NativeBuild == e.Build, "GDExtension build %d in game %d", e.NativeBuild, e.Build)
 		f.assert(e.Sentinel == "saved-41", "lost save sentinel in build %d", e.Build)
 		expected := map[int]string{41: "apple", 42: "pear", 43: "crash"}
 		f.assert(e.Resource == expected[e.Build], "resource mismatch in %d", e.Build)
@@ -256,8 +278,7 @@ func (f *fixture) next() observation {
 			// Hold a kernel process handle for cleanup, never a recycled numeric PID.
 			proc, err := os.FindProcess(e.PID)
 			if err == nil {
-				exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", e.PID))
-				if strings.HasPrefix(exe, f.game+"/versions/") {
+				if f.owns(e.PID) {
 					f.Cleanup(func() { _ = proc.Kill(); _ = proc.Release() })
 				} else {
 					_ = proc.Release()
@@ -272,7 +293,7 @@ func (f *fixture) next() observation {
 			detail = fmt.Sprintf("exit %d", e.Exit)
 		}
 		if e.Event == "startup" {
-			detail = e.Resource
+			detail = fmt.Sprintf("%s native=%d", e.Resource, e.NativeBuild)
 		}
 		f.record("%d pid=%d %s %s", e.Build, e.PID, e.Event, detail)
 		return e
@@ -314,8 +335,5 @@ func (f *fixture) startup(build int, recovered bool) int {
 
 func (f *fixture) alive(pid int) {
 	f.Helper()
-	must(f.T, syscall.Kill(pid, 0))
-	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-	must(f.T, err)
-	f.assert(strings.HasPrefix(exe, f.game+"/versions/"), "unexpected process")
+	f.assert(f.owns(pid), "unexpected or exited game process %d", pid)
 }

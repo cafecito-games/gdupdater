@@ -7,7 +7,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -16,14 +15,14 @@ import (
 	"github.com/cafecito-games/gdupdater/internal/feed"
 	"github.com/cafecito-games/gdupdater/internal/launch"
 	"github.com/cafecito-games/gdupdater/internal/model"
-	"golang.org/x/sys/unix"
 )
 
 type session struct {
 	game, state, root string
 	current           model.Release
 	lease             *os.File
-	pid, parentFD     int
+	pid               int
+	parentFD          parentHandle
 	tx                transaction
 	selected          *feed.Candidate
 	ready             bool
@@ -69,24 +68,7 @@ func attach() (*session, error) {
 	if err := s.readPolicy(); err != nil {
 		return nil, err
 	}
-	if s.lease, err = launch.Inherited(game); err != nil {
-		return nil, err
-	}
-	if s.parentFD, err = unix.PidfdOpen(s.pid, 0); err != nil {
-		s.lease.Close()
-		return nil, err
-	}
-	parent, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", s.pid))
-	if err != nil || os.Getppid() != s.pid || parent != exe {
-		s.close()
-		return nil, errors.New("unexpected game process")
-	}
-	return s, nil
-}
-
-func (s *session) close() {
-	unix.Close(s.parentFD)
-	s.lease.Close()
+	return s.bind(exe)
 }
 
 func (s *session) refresh(ctx context.Context) (*feed.Candidate, error) {
@@ -94,7 +76,7 @@ func (s *session) refresh(ctx context.Context) (*feed.Candidate, error) {
 }
 
 func (s *session) archive() string {
-	return filepath.Join(s.state, "payload.tar.gz")
+	return filepath.Join(s.state, filepath.Base(s.current.Package()))
 }
 
 func (s *session) stage() string {
@@ -153,12 +135,8 @@ func (s *session) download(ctx context.Context, send func(message)) (message, er
 	if c == nil || s.ready {
 		return nil, invalidState
 	}
-	var disk unix.Statfs_t
-	if err := unix.Statfs(s.state, &disk); err != nil {
+	if err := bundle.CheckSpace(s.state, c.Size); err != nil {
 		return nil, err
-	}
-	if disk.Bavail*uint64(disk.Bsize) < uint64(c.Size) {
-		return nil, unix.ENOSPC
 	}
 	partial := filepath.Join(s.state, "download.partial")
 	if err := os.Remove(partial); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -170,7 +148,7 @@ func (s *session) download(ctx context.Context, send func(message)) (message, er
 	}
 	defer os.Remove(partial)
 	send(event("verifying"))
-	if err := os.Rename(partial, s.archive()); err != nil {
+	if err := model.Replace(partial, s.archive()); err != nil {
 		return nil, err
 	}
 	if err := s.extract(ctx); err != nil {

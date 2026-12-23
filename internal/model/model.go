@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"unicode"
@@ -26,8 +27,12 @@ const (
 	Version = "0.1.0-dev"
 	// MaxPackage bounds the authenticated compressed payload length in bytes.
 	MaxPackage int64 = 4 << 30
-	// Target is the platform of this development slice.
-	Target = "linux-x86_64"
+	// Linux identifies the x86-64 Linux distribution format.
+	Linux = "linux-x86_64"
+	// Windows identifies the x86-64 Windows distribution format.
+	Windows = "windows-x86_64"
+	// Target names the host runtime corresponding to this binary.
+	Target = runtime.GOOS + "-x86_64"
 )
 
 // Release identifies a prepared build. Feed is the pinned repository base URL.
@@ -40,6 +45,7 @@ type Release struct {
 	Version           string `json:"version"`
 	Feed              string `json:"feed"`
 	Entrypoint        string `json:"entrypoint"`
+	Publisher         string `json:"publisher,omitempty"`
 	BootstrapProtocol int    `json:"bootstrap_protocol"`
 }
 
@@ -70,13 +76,14 @@ type Record struct {
 }
 
 var (
-	gameID  = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
-	channel = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+	gameID    = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
+	channel   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+	publisher = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // Validate rejects an invalid selector without using any values as paths.
 func (s Selector) Validate() error {
-	if s.Schema != 1 || s.Target != Target || s.Build < 1 || s.Build > 2147483647 ||
+	if s.Schema != 1 || (s.Target != Linux && s.Target != Windows) || s.Build < 1 || s.Build > 2147483647 ||
 		len(s.GameID) > 253 || !gameID.MatchString(s.GameID) || !channel.MatchString(s.Channel) {
 		return errors.New("unsupported installation identity or build")
 	}
@@ -90,6 +97,9 @@ func (r Release) Validate() error {
 	}
 	if r.Schema != 1 || r.BootstrapProtocol != 1 {
 		return errors.New("unsupported schema or bootstrap protocol")
+	}
+	if r.Publisher != "" && (r.Target != Windows || !publisher.MatchString(r.Publisher)) {
+		return errors.New("invalid Windows publisher")
 	}
 	if strings.TrimSpace(r.Version) == "" || len(r.Version) > 256 || strings.IndexFunc(r.Version, unicode.IsControl) >= 0 {
 		return errors.New("invalid display version")
@@ -107,11 +117,14 @@ func (r Release) Validate() error {
 
 // SameInstall compares the immutable scope of two validated releases.
 func (r Release) SameInstall(other Release) bool {
-	return r.GameID == other.GameID && r.Channel == other.Channel && r.Target == other.Target && r.Feed == other.Feed
+	return r.GameID == other.GameID && r.Channel == other.Channel && r.Target == other.Target && r.Feed == other.Feed && r.Publisher == other.Publisher
 }
 
 // Package returns the logical TUF target for this validated release.
 func (r Release) Package() string {
+	if r.Target == Windows {
+		return fmt.Sprintf("builds/%s/%d/payload.zip", r.Target, r.Build)
+	}
 	return fmt.Sprintf("builds/%s/%d/payload.tar.gz", r.Target, r.Build)
 }
 
@@ -153,20 +166,7 @@ func Write(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return SyncDir(parent)
-}
-
-// SyncDir persists completed changes to directory entries.
-func SyncDir(path string) error {
-	d, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return Replace(f.Name(), path)
 }
 
 type problem struct {

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Package bundle constructs and inspects complete Linux game distributions.
+// Package bundle constructs and inspects complete Linux and Windows game distributions.
 package bundle
 
 import (
@@ -16,9 +16,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"unicode"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
@@ -76,11 +77,11 @@ func walk(root *os.Root, visit func(string, fs.FileInfo) error) error {
 		if (!info.IsDir() && !info.Mode().IsRegular()) || info.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
 			return fmt.Errorf("unsupported file type or mode for %q", name)
 		}
+		if err := checkLinks(root, name, info); err != nil {
+			return err
+		}
 		var size int64
 		if !info.IsDir() {
-			if info.Sys().(*syscall.Stat_t).Nlink != 1 {
-				return fmt.Errorf("hard link at %q", name)
-			}
 			size = info.Size()
 		}
 		if err := limits.add(name, size); err != nil {
@@ -90,7 +91,7 @@ func walk(root *os.Root, visit func(string, fs.FileInfo) error) error {
 	})
 }
 
-func archive(src, output string) (string, int64, error) {
+func archive(src, output string, release model.Release) (string, int64, error) {
 	root, err := os.OpenRoot(src)
 	if err != nil {
 		return "", 0, err
@@ -101,11 +102,34 @@ func archive(src, output string) (string, int64, error) {
 		return "", 0, err
 	}
 	hash := sha256.New()
-	z, _ := gzip.NewWriterLevel(io.MultiWriter(file, hash), gzip.BestSpeed)
+	out := io.MultiWriter(file, hash)
+	if release.Target == model.Windows {
+		err = writeZIP(root, out)
+	} else {
+		err = writeTar(root, out, release.Entrypoint)
+	}
+	err = errors.Join(err, file.Sync(), file.Close())
+	if err != nil {
+		return "", 0, err
+	}
+	info, err := os.Stat(output)
+	if err != nil {
+		return "", 0, err
+	}
+	if info.Size() > model.MaxPackage {
+		return "", 0, errors.New("compressed package too large")
+	}
+	return hex.EncodeToString(hash.Sum(nil)), info.Size(), nil
+}
+
+func writeTar(root *os.Root, out io.Writer, entrypoint string) error {
+	z, _ := gzip.NewWriterLevel(out, gzip.BestSpeed)
 	t := tar.NewWriter(z)
-	err = walk(root, func(name string, info fs.FileInfo) error {
+	err := walk(root, func(name string, info fs.FileInfo) error {
 		header := tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0644, Size: info.Size()}
-		if info.Mode()&0111 != 0 {
+		// Windows file modes cannot express the Unix execute bit. Recover
+		// only the three known executable names on a cross-publisher.
+		if info.Mode()&0111 != 0 || (runtime.GOOS == "windows" && linuxExecutable(name, entrypoint)) {
 			header.Mode = 0755
 		}
 		if info.IsDir() {
@@ -125,18 +149,12 @@ func archive(src, output string) (string, int64, error) {
 		_, err = io.CopyN(t, in, header.Size)
 		return err
 	})
-	err = errors.Join(err, t.Close(), z.Close(), file.Sync(), file.Close())
-	if err != nil {
-		return "", 0, err
-	}
-	info, err := os.Stat(output)
-	if err != nil {
-		return "", 0, err
-	}
-	if info.Size() > model.MaxPackage {
-		return "", 0, errors.New("compressed package too large")
-	}
-	return hex.EncodeToString(hash.Sum(nil)), info.Size(), nil
+	return errors.Join(err, t.Close(), z.Close())
+}
+
+func linuxExecutable(name, entrypoint string) bool {
+	top, rest, _ := strings.Cut(name, "/")
+	return top == rest || path.Base(name) == entrypoint || path.Base(name) == agent
 }
 
 // Extract expands a previously authenticated update into a new directory.
@@ -148,7 +166,7 @@ func Extract(archive, dest string, expected model.Release) error {
 		return err
 	}
 	defer in.Close()
-	return extract(in, dest, expected, "")
+	return extract(context.Background(), in, dest, expected, "")
 }
 
 func openArchive(archive string) (*os.File, error) {
@@ -197,10 +215,10 @@ func ExtractVerified(ctx context.Context, archive, dest string, expected model.R
 	if _, err := in.Seek(0, io.SeekStart); err != nil {
 		return model.Error("untrusted", err)
 	}
-	return extract(cancellable{ctx, io.LimitReader(in, size+1)}, dest, expected, digest)
+	return extract(ctx, in, dest, expected, digest)
 }
 
-func extract(in io.Reader, dest string, expected model.Release, digest string) error {
+func extract(ctx context.Context, in *os.File, dest string, expected model.Release, digest string) error {
 	if err := expected.Validate(); err != nil {
 		return model.Error("invalid_package", err)
 	}
@@ -209,21 +227,28 @@ func extract(in io.Reader, dest string, expected model.Release, digest string) e
 		return err
 	}
 	parent := filepath.Dir(dest)
-	resolved, err := filepath.EvalSymlinks(parent)
-	if err != nil {
+	if err := realParents(parent, nil); err != nil {
 		return err
-	}
-	if resolved != parent {
-		return errors.New("linked staging parent")
 	}
 	if err := os.Mkdir(dest, 0700); err != nil {
 		return err
 	}
 	hash := sha256.New()
-	if digest != "" {
-		in = io.TeeReader(in, hash)
+	stream := cancellable{ctx, io.LimitReader(in, model.MaxPackage+1)}
+	if expected.Target == model.Windows {
+		// ZIP requires random access. Rehash the same descriptor after use.
+		err = unpackZIP(ctx, in, dest)
+		if err == nil && digest != "" {
+			if _, err = in.Seek(0, io.SeekStart); err == nil {
+				_, err = io.Copy(hash, stream)
+			}
+		}
+	} else if digest != "" {
+		err = unpack(io.TeeReader(stream, hash), dest, expected.Entrypoint)
+	} else {
+		err = unpack(stream, dest, expected.Entrypoint)
 	}
-	if err := unpack(in, dest); err != nil {
+	if err != nil {
 		return model.Error("invalid_package", errors.Join(err, os.RemoveAll(dest)))
 	}
 	if digest != "" && hex.EncodeToString(hash.Sum(nil)) != digest {
@@ -239,7 +264,7 @@ func extract(in io.Reader, dest string, expected model.Release, digest string) e
 	return nil
 }
 
-func unpack(in io.Reader, dest string) error {
+func unpack(in io.Reader, dest, entrypoint string) error {
 	root, err := os.OpenRoot(dest)
 	if err != nil {
 		return err
@@ -286,7 +311,10 @@ func unpack(in io.Reader, dest string) error {
 				return err
 			}
 		case tar.TypeReg:
-			if err := writeEntry(root, h, t); err != nil {
+			if (h.Name == entrypoint || h.Name == agent) && h.Mode&0100 == 0 {
+				return errors.New("non-executable Linux entry point or helper")
+			}
+			if err := writeEntry(root, h.Name, h.Size, h.Mode&0111 != 0, t); err != nil {
 				return err
 			}
 		default:
@@ -301,6 +329,10 @@ func unpack(in io.Reader, dest string) error {
 	if _, err := buf.Peek(1); err != io.EOF {
 		return errors.New("trailing compressed data")
 	}
+	return syncTree(dest)
+}
+
+func syncTree(dest string) error {
 	return filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			return model.SyncDir(path)
@@ -309,22 +341,22 @@ func unpack(in io.Reader, dest string) error {
 	})
 }
 
-func writeEntry(root *os.Root, h *tar.Header, in io.Reader) error {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(root.Name(), &stat); err != nil {
+func writeEntry(root *os.Root, name string, size int64, executable bool, in io.Reader) error {
+	if err := CheckSpace(root.Name(), size); err != nil {
 		return err
 	}
-	if uint64(h.Size) > stat.Bavail*uint64(stat.Bsize) {
-		return syscall.ENOSPC
-	}
 	mode := fs.FileMode(0644)
-	if h.Mode&0111 != 0 {
+	if executable {
 		mode = 0755
 	}
-	f, err := root.OpenFile(h.Name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
-	_, err = io.CopyN(f, in, h.Size)
+	// Read through EOF to force CRC verification in archive/zip.
+	n, err := io.Copy(f, io.LimitReader(in, size+1))
+	if err == nil && n != size {
+		err = errors.New("package member size mismatch")
+	}
 	return errors.Join(err, f.Sync(), f.Close())
 }

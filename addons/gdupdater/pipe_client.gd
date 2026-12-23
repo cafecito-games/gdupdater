@@ -34,7 +34,7 @@ func start(executable: String) -> bool:
 	return true
 
 
-## Queue one small, atomic Linux pipe write. Only cancellation can overlap.
+## Queue one small pipe write. Only cancellation can overlap.
 func send(fields: Dictionary[String, Variant]) -> void:
 	var line: PackedByteArray = (JSON.stringify(fields) + "\n").to_utf8_buffer()
 	if line.size() > 4096 or _pending.size() >= 2:
@@ -60,7 +60,9 @@ func poll() -> void:
 	elif not _pending.is_empty():
 		if _pipe.store_buffer(_pending[0]):
 			_pending.pop_front()
-		elif Time.get_ticks_msec() >= _deadline:
+		# Nonblocking Windows byte pipes can report partial writes without
+		# telling GDScript how many bytes to skip. Never replay such a frame.
+		elif OS.get_name() == "Windows" or Time.get_ticks_msec() >= _deadline:
 			_fail()
 
 

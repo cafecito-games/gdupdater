@@ -10,10 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,7 +44,7 @@ func repositorySource(repository string, localOK bool) (source, error) {
 
 func (s source) open(ctx context.Context, address string) (io.ReadCloser, error) {
 	name, ok := strings.CutPrefix(address, s.base)
-	if !ok || !filepath.IsLocal(name) || filepath.Clean(name) != name {
+	if !ok || !fs.ValidPath(name) || strings.ContainsAny(name, `\:`) || name == "." {
 		return nil, errors.New("invalid repository object")
 	}
 	if err := ctx.Err(); err != nil {

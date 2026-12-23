@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/cafecito-games/gdupdater/internal/bundle"
@@ -66,6 +67,9 @@ func read(t *testing.T, file string) []byte {
 }
 
 func TestStandaloneRelease(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux ELF fixture")
+	}
 	base := t.TempDir()
 	repo, keys := filepath.Join(base, "repository"), filepath.Join(base, "keys")
 	root := filepath.Join(keys, "root.json")

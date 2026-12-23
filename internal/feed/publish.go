@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -137,7 +138,7 @@ func sign[T metadata.Roles](p publisher, role string, m *metadata.Metadata[T]) (
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != ed25519.SeedSize {
+	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) || info.Size() != ed25519.SeedSize {
 		return nil, fmt.Errorf("expected private 0600 Ed25519 seed for %s", role)
 	}
 	seed, err := os.ReadFile(name)
@@ -189,8 +190,29 @@ func Publish(repository, keys string, records []model.Record, minimum int, dryRu
 	if err != nil {
 		return err
 	}
+	// Read only committed descriptors. A multi-platform publication also
+	// has new descriptors in memory that do not exist on disk until commit.
+	previous := map[string]descriptor{}
+	for name, info := range targets.Signed.Targets {
+		if strings.HasPrefix(name, "releases/") {
+			d, err := p.previous(name, info)
+			if err != nil {
+				return err
+			}
+			previous[d.Target] = d
+		}
+	}
 	seen := map[string]bool{}
-	for _, record := range records {
+	for i, record := range records {
+		r := record.Release
+		if i > 0 && !sameFeed(records[0].Release, r) {
+			return errors.New("mixed feeds")
+		}
+		for _, prior := range previous {
+			if !sameFeed(prior.Release, r) || prior.Target == r.Target && prior.Build > r.Build {
+				return errors.New("mixed feed or decreasing build")
+			}
+		}
 		target := record.Release.Target
 		if seen[target] {
 			return errors.New("multiple release records for one target")
@@ -313,17 +335,6 @@ func (p *publisher) merge(targets map[string]*metadata.TargetFiles, record model
 	}
 	if len(data) > descriptorLimit {
 		return errors.New("release descriptor too large")
-	}
-	for previous, info := range targets {
-		if strings.HasPrefix(previous, "releases/") {
-			prior, err := p.previous(previous, info)
-			if err != nil {
-				return err
-			}
-			if !sameFeed(prior.Release, r) || previous == name && prior.Build > r.Build {
-				return errors.New("mixed feed or decreasing build")
-			}
-		}
 	}
 	if err := validateArtifact(record.Initial, record.InitialSize, record.InitialSHA256, io.Discard); err != nil {
 		return fmt.Errorf("initial archive: %w", err)

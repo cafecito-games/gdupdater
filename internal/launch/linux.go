@@ -3,13 +3,13 @@
 
 //go:build linux && amd64
 
-// Package launch resolves installed releases without any network or update logic.
 package launch
 
 import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,56 +17,6 @@ import (
 	"github.com/cafecito-games/gdupdater/internal/model"
 	"golang.org/x/sys/unix"
 )
-
-// LeaseEnv indicates the descriptor inherited from the stable launcher.
-const LeaseEnv = "GDUPDATER_LEASE"
-
-// Directory returns a real directory, refusing links even to another installation.
-func Directory(path string) error {
-	st, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !st.IsDir() {
-		return errors.New("invalid installation directory")
-	}
-	return nil
-}
-
-// BuildDir locates a single version under game.
-func BuildDir(game string, build int) string {
-	return filepath.Join(game, "versions", strconv.Itoa(build))
-}
-
-// Resolve checks all path components before returning an executable path.
-func Resolve(game string, selector model.Selector) (model.Release, string, error) {
-	var r model.Release
-	if err := selector.Validate(); err != nil {
-		return r, "", err
-	}
-	dir := BuildDir(game, selector.Build)
-	for _, d := range []string{game, filepath.Dir(dir), dir} {
-		if err := Directory(d); err != nil {
-			return r, "", err
-		}
-	}
-	if err := model.Read(filepath.Join(dir, "release.json"), &r); err != nil {
-		return r, "", err
-	}
-	if r.Validate() != nil || r.Selector() != selector {
-		return r, "", errors.New("release disagrees with installation")
-	}
-	exe := filepath.Join(dir, r.Entrypoint)
-	resolved, err := filepath.EvalSymlinks(exe)
-	if err != nil || resolved != exe {
-		return r, "", errors.New("unresolved or linked executable")
-	}
-	st, err := os.Lstat(exe)
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0100 == 0 || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
-		return r, "", errors.New("invalid game executable")
-	}
-	return r, exe, nil
-}
 
 // Acquire locks the game directory independently of its mutable contents.
 // Children keep this same open file description across exec and handoff.
@@ -107,21 +57,14 @@ func Inherited(game string) (*os.File, error) {
 	return f, nil
 }
 
-// Start replaces the offline launcher with the last confirmed game.
-func Start(game string, args []string) error {
-	lease, err := Acquire(game)
-	if err != nil {
-		return err
-	}
-	defer lease.Close()
-	var s model.Selector
-	if err := model.Read(filepath.Join(game, "current.json"), &s); err != nil {
-		return err
-	}
-	_, exe, err := Resolve(game, s)
-	if err != nil {
-		return err
-	}
+func linked(st os.FileInfo) bool { return st.Mode()&os.ModeSymlink != 0 }
+
+func executable(path string, st os.FileInfo) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	return err == nil && resolved == path && st.Mode().Perm()&0100 != 0 && st.Mode()&(os.ModeSetuid|os.ModeSetgid) == 0
+}
+
+func initial(exe string, args []string, lease *os.File) error {
 	fd := int(lease.Fd())
 	if _, err := unix.FcntlInt(lease.Fd(), unix.F_SETFD, 0); err != nil {
 		return err
@@ -142,4 +85,13 @@ func DesktopEnv() []string {
 		}
 	}
 	return env
+}
+
+// Restart starts a supervised game without replaying the user's arguments.
+func Restart(exe string, lease *os.File) (*exec.Cmd, error) {
+	cmd := exec.Command(exe)
+	cmd.Dir = filepath.Dir(exe)
+	cmd.Env = DesktopEnv()
+	cmd.ExtraFiles = []*os.File{lease}
+	return cmd, cmd.Start()
 }

@@ -1,0 +1,9 @@
+[configuration]
+
+entry_symbol="orchard_init"
+compatibility_minimum="4.7"
+
+[libraries]
+
+linux.x86_64="res://orchard_native.so"
+windows.x86_64="res://orchard_native.dll"

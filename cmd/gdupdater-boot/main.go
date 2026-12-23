@@ -5,8 +5,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/cafecito-games/gdupdater/internal/launch"
@@ -21,6 +23,12 @@ func main() {
 	path, err := os.Executable()
 	if err == nil {
 		err = launch.Start(filepath.Join(filepath.Dir(path), "game"), os.Args[1:])
+	}
+	if err == nil {
+		return
+	}
+	if exited, ok := errors.AsType[*exec.ExitError](err); ok {
+		os.Exit(exited.ExitCode())
 	}
 	if model.Code(err) == "busy" {
 		fmt.Fprintln(os.Stderr, "The game is already running or restarting.")

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+//go:build linux && amd64
+
 package bundle
 
 import (
@@ -62,7 +64,7 @@ func TestArchiveRejectsInvalidEntries(t *testing.T) {
 			dest, err := os.MkdirTemp(dir, "extract")
 			must(t, err)
 			data := compressed(t, file, h)
-			if err := unpack(bytes.NewReader(data), dest); err == nil {
+			if err := unpack(bytes.NewReader(data), dest, "orchard"); err == nil {
 				t.Fatal("invalid archive entry accepted")
 			}
 			value, err := os.ReadFile(sentinel)
@@ -76,11 +78,11 @@ func TestArchiveRejectsInvalidEntries(t *testing.T) {
 
 func TestArchiveRequiresCompleteSingleStream(t *testing.T) {
 	archive := compressed(t, tar.Header{Name: "resource"})
-	must(t, unpack(bytes.NewReader(archive), t.TempDir()))
+	must(t, unpack(bytes.NewReader(archive), t.TempDir(), "orchard"))
 	corrupt := bytes.Clone(archive)
 	corrupt[len(corrupt)-8] ^= 1
 	for _, bad := range [][]byte{corrupt, archive[:len(archive)-2], append(bytes.Clone(archive), archive...)} {
-		if err := unpack(bytes.NewReader(bad), t.TempDir()); err == nil {
+		if err := unpack(bytes.NewReader(bad), t.TempDir(), "orchard"); err == nil {
 			t.Fatal("corrupt or trailing data accepted")
 		}
 	}

@@ -5,6 +5,7 @@ package bundle
 
 import (
 	"debug/elf"
+	"debug/pe"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,11 +13,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
 	"github.com/theupdateframework/go-tuf/v2/metadata/trustedmetadata"
 )
+
+func binaryName(name, target string) string {
+	if target == model.Windows {
+		return name + ".exe"
+	}
+	return name
+}
 
 const (
 	agent = "gdupdater-agent"
@@ -29,7 +38,7 @@ func checkDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
+	if !info.IsDir() || reparse(info) {
 		return fmt.Errorf("expected directory at %q", dir)
 	}
 	return nil
@@ -40,15 +49,15 @@ func checkFile(path string, limit int64) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
+	if !info.Mode().IsRegular() || reparse(info) || info.Size() <= 0 || info.Size() > limit {
 		return fmt.Errorf("invalid file or size at %q", path)
 	}
 	return nil
 }
 
-// Inspect only the fixed-size ELF header. Never execute packaged code or
+// Inspect only fixed-size ELF and PE headers. Never execute packaged code or
 // allocate buffers based on lengths declared in the executable.
-func executable(path string) error {
+func executable(path, target, publisher string) error {
 	if err := checkFile(path, maxFile); err != nil {
 		return err
 	}
@@ -61,14 +70,44 @@ func executable(path string) error {
 	if err != nil {
 		return err
 	}
+	if target == model.Windows {
+		if !strings.EqualFold(filepath.Ext(path), ".exe") || !windowsPath(filepath.Base(path)) || !guiPE(f) {
+			return fmt.Errorf("expected Windows x86-64 GUI executable at %q", path)
+		}
+		if publisher != "" {
+			return verifyPublisher(path, publisher)
+		}
+		return nil
+	}
 	var h elf.Header64
-	if info.Mode()&0100 == 0 || binary.Read(f, binary.LittleEndian, &h) != nil ||
+	if target != model.Linux || (runtime.GOOS != "windows" && info.Mode()&0100 == 0) || binary.Read(f, binary.LittleEndian, &h) != nil ||
 		string(h.Ident[:4]) != elf.ELFMAG || h.Ident[elf.EI_CLASS] != byte(elf.ELFCLASS64) ||
 		h.Ident[elf.EI_DATA] != byte(elf.ELFDATA2LSB) || h.Machine != uint16(elf.EM_X86_64) ||
 		(h.Type != uint16(elf.ET_EXEC) && h.Type != uint16(elf.ET_DYN)) || h.Entry == 0 {
 		return fmt.Errorf("expected executable Linux x86-64 ELF at %q", path)
 	}
 	return nil
+}
+
+func guiPE(file io.ReaderAt) bool {
+	var dos [64]byte
+	if _, err := file.ReadAt(dos[:], 0); err != nil || string(dos[:2]) != "MZ" {
+		return false
+	}
+	offset := binary.LittleEndian.Uint32(dos[60:])
+	var header struct {
+		Signature [4]byte
+		COFF      pe.FileHeader
+		Optional  pe.OptionalHeader64
+	}
+	if offset < 64 || binary.Read(io.NewSectionReader(file, int64(offset), 512), binary.LittleEndian, &header) != nil {
+		return false
+	}
+	c, o := header.COFF, header.Optional
+	return string(header.Signature[:]) == "PE\x00\x00" && c.Machine == pe.IMAGE_FILE_MACHINE_AMD64 &&
+		c.Characteristics&(pe.IMAGE_FILE_EXECUTABLE_IMAGE|pe.IMAGE_FILE_DLL) == pe.IMAGE_FILE_EXECUTABLE_IMAGE &&
+		c.NumberOfSections > 0 && int(c.SizeOfOptionalHeader) >= binary.Size(o) &&
+		o.Magic == 0x20b && o.AddressOfEntryPoint > 0 && o.AddressOfEntryPoint < o.SizeOfImage && o.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
 }
 
 func readRoot(path string) (data []byte, err error) {
@@ -106,8 +145,9 @@ func readRoot(path string) (data []byte, err error) {
 }
 
 func developerFile(name string) bool {
+	name = strings.ToLower(name)
 	switch filepath.Base(name) {
-	case "gdupdater", "gdupdater.exe", "gdupdater.cmd", stamp, boot:
+	case "gdupdater", "gdupdater.exe", "gdupdater.cmd", stamp, boot, boot + ".exe":
 		return true
 	}
 	return strings.HasPrefix(name, "addons/gdupdater/")
@@ -119,6 +159,9 @@ func CheckTree(dir string, expected model.Release) error {
 	if err := expected.Validate(); err != nil {
 		return err
 	}
+	if expected.Target == model.Windows && (!windowsPath(expected.Entrypoint) || !strings.EqualFold(filepath.Ext(expected.Entrypoint), ".exe")) {
+		return errors.New("invalid Windows entry point")
+	}
 	if err := checkDir(dir); err != nil {
 		return err
 	}
@@ -127,9 +170,13 @@ func CheckTree(dir string, expected model.Release) error {
 		return err
 	}
 	defer root.Close()
+	names := windowsNames{}
 	err = walk(root, func(name string, info fs.FileInfo) error {
 		if !info.IsDir() && developerFile(name) {
 			return fmt.Errorf("unexpected developer file %q", name)
+		}
+		if expected.Target == model.Windows {
+			return names.add(name)
 		}
 		return nil
 	})
@@ -140,13 +187,14 @@ func CheckTree(dir string, expected model.Release) error {
 	if err := model.Read(filepath.Join(dir, "release.json"), &actual); err != nil {
 		return err
 	}
-	if expected != actual || actual.Entrypoint == agent {
+	helper := binaryName(agent, actual.Target)
+	if expected != actual || strings.EqualFold(actual.Entrypoint, helper) {
 		return errors.New("unexpected packaged release identity")
 	}
-	if err := executable(filepath.Join(dir, actual.Entrypoint)); err != nil {
+	if err := executable(filepath.Join(dir, actual.Entrypoint), actual.Target, actual.Publisher); err != nil {
 		return err
 	}
-	if err := executable(filepath.Join(dir, agent)); err != nil {
+	if err := executable(filepath.Join(dir, helper), actual.Target, actual.Publisher); err != nil {
 		return err
 	}
 	_, err = readRoot(filepath.Join(dir, "root.json"))
