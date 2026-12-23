@@ -173,14 +173,34 @@ func (f *fixture) export(build int, fruit string) {
 	dir := f.path("export" + n)
 	must(f.T, os.Mkdir(dir, 0700))
 	f.run(f.godot, "--headless", "--path", f.project, "--export-release", presetName, filepath.Join(dir, gameName))
+	// The publisher stops shipping this native sidecar after the first
+	// version. The old directory remains intact for a possible restore.
+	if build == 41 {
+		f.copy(filepath.Join(dir, nativeName), filepath.Join(dir, "retired-"+nativeName))
+	}
 	_, err = os.Stat(filepath.Join(dir, "orchard.pck"))
 	f.assert((embedded && os.IsNotExist(err)) || (!embedded && err == nil), "wrong PCK layout for %d", build)
 	args := []string{"prepare", "--config", "orchard.toml", "--target", model.Target, "--channel", "stable",
 		"--build", n, "--version", "0.6.0", "--root", "repo-keys/root.json", "--input", dir, "--output", "prepared" + n}
-	f.run(f.cli, append(args, "--dry-run")...)
+	tool := f.cli
+	if build == 42 {
+		// Rebuild the compatible helper in an isolated tool directory with
+		// a distinct build ID. No in-place write to the installed helper.
+		tools := f.path("tools-42")
+		must(f.T, os.CopyFS(tools, os.DirFS(filepath.Dir(f.cli))))
+		tool = filepath.Join(tools, filepath.Base(f.cli))
+		root, err := filepath.Abs("..")
+		must(f.T, err)
+		flags := "-s -w -buildid=orchard-42"
+		if isWindows {
+			flags += " -H=windowsgui"
+		}
+		f.run("go", "-C", root, "build", "-tags=gdupdater_testca", "-trimpath", "-ldflags="+flags, "-o", tools+string(filepath.Separator), "./cmd/gdupdater-agent")
+	}
+	f.run(tool, append(args, "--dry-run")...)
 	_, err = os.Stat(f.path("prepared" + n))
 	f.assert(os.IsNotExist(err), "prepare preview wrote output")
-	f.run(f.cli, args...)
+	f.run(tool, args...)
 	f.run(f.cli, "package", "--input", "prepared"+n, "--output", "packages"+n)
 	f.record("exported and packaged build %d • 0.6.0 • %s • embedded PCK=%t", build, fruit, embedded)
 }

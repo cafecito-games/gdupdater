@@ -6,6 +6,7 @@
 package tests
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -51,6 +52,19 @@ func TestSignedOrchard(t *testing.T) {
 	must(t, first.Wait())
 	f.record("old game exited %d", first.ProcessState.ExitCode())
 	f.startup(42, false)
+	firstDir := filepath.Join(f.game, "versions/41")
+	secondDir := filepath.Join(f.game, "versions/42")
+	_, err = os.Stat(filepath.Join(firstDir, "retired-"+nativeName))
+	must(t, err)
+	_, err = os.Stat(filepath.Join(secondDir, "retired-"+nativeName))
+	f.assert(os.IsNotExist(err), "retired native library leaked into the new build")
+	agent := "gdupdater-agent" + filepath.Ext(f.cli)
+	original, err := os.ReadFile(filepath.Join(firstDir, agent))
+	must(t, err)
+	replacement, err := os.ReadFile(filepath.Join(secondDir, agent))
+	must(t, err)
+	f.assert(!bytes.Equal(original, replacement), "update did not replace the helper")
+	f.record("42 uses a new helper and omits the retired library retained by 41")
 	f.assert(strings.Join(f.states, ",") == "CHECKING,AVAILABLE,DOWNLOADING,VERIFYING,READY,VERIFYING,HANDOFF", "unexpected states %v", f.states)
 	f.assert(f.entryDigest() == digest, "stable entry changed")
 	f.command("quit")
