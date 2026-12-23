@@ -112,7 +112,7 @@ For the example signer, schedule `gdupdater renew` and deployment every
 hour with `gdupdater verify --repository "$FEED_URL" --root "$TRUST_ROOT"`.
 Alert on failed checks or missed renewals. Monitor signed UTC expiry times
 for all roles, leaving time to repair a failed job before the 24-hour
-timestamp expires. `gdupdater publish`, `renew` and `verify` print a warning
+timestamp expires. `gdupdater publish` and `renew` print a warning
 once the root expires within 60 days. Schedule the offline
 [`gdupdater rotate-root`](publishing.md#root-renewal) ceremony well in
 advance of root expiry, then deploy the repository so the new numbered root

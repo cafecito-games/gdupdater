@@ -301,10 +301,12 @@ func _pressed(action: String) -> void:
 
 func _publication(preview: String) -> String:
 	var value: Variant = JSON.parse_string(preview)
-	var minimum: int = value["minimum_build"]
-	var lines: PackedStringArray = PackedStringArray(
-			[str(value["repository"]), "Minimum build %d" % minimum]
-	)
+	# The publisher reports a minimum only when this publication sets one.
+	var minimum: String = "Minimum build unchanged"
+	if "minimum_build" in value:
+		var build_floor: int = value["minimum_build"]
+		minimum = "Minimum build %d" % build_floor
+	var lines: PackedStringArray = PackedStringArray([str(value["repository"]), minimum])
 	for record: Variant in value["records"]:
 		var release: Variant = record["release"]
 		var build: int = release["build"]

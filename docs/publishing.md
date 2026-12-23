@@ -198,7 +198,7 @@ contents out of the environment, project settings, game and repository.
 | publish | Check the current signatures, package identity and both artifact digests under a writer lock. Repeat --input for distinct targets. --dry-run checks signers without committing. --minimum-build defaults to the minimum already published for that target, or 0 for a new target. A lower minimum is refused without --allow-lower-minimum. Warns when the root expires within 60 days. |
 | renew | Re-sign online roles without a new game build. Accepts --dry-run. Warns when the root expires within 60 days. |
 | rotate-root | Sign the next root version with the existing root key, valid for another 365 days with the same role keys. Needs --repository and a --keys directory that contains `root.key`. Writes `metadata/N.root.json`, replaces `root.json` in the keys directory and re-signs the online roles. Accepts --dry-run. |
-| verify | Use a fresh client, supplied root and either a local repository or an HTTPS base. Verify the current target bytes and extracted identities without launching code. Warns when the root expires within 60 days. |
+| verify | Use a fresh client, supplied root and either a local repository or an HTTPS base. Verify the current target bytes and extracted identities without launching code. |
 
 Each channel has its own repository and trusted root. A release uses a positive
 build number through 2147483647. Never recycle a number within a game,
@@ -260,7 +260,8 @@ The local signer currently supports one Ed25519 key per role.
 
 ### Root renewal
 
-`publish`, `renew` and `verify` warn once the root expires within 60 days.
+`publish`, `renew` and `rotate-root` report `root_expires` and warn once the
+root expires within 60 days.
 Renew it before then in an offline ceremony, on the system that holds
 `root.key`, with a verified copy of the live repository.
 

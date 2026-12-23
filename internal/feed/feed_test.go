@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-//go:build linux && amd64
-
 package feed
 
 import (
@@ -27,6 +25,7 @@ import (
 	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/cafecito-games/gdupdater/internal/testkit"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
@@ -48,7 +47,7 @@ func read(t *testing.T, name string) []byte {
 func fixture(t *testing.T, root string, release model.Release, resource string) model.Record {
 	t.Helper()
 	// Exercise both archive and ELF validation without starting a process.
-	executable := read(t, "/bin/true")
+	executable := testkit.LinuxExecutable()
 	identity, err := json.Marshal(release)
 	must(t, err)
 	var payload bytes.Buffer

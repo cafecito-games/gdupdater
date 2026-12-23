@@ -13,6 +13,7 @@ import (
 
 	"github.com/cafecito-games/gdupdater/internal/bundle"
 	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/cafecito-games/gdupdater/internal/testkit"
 )
 
 func must(t *testing.T, err error) {
@@ -110,7 +111,7 @@ func TestStandaloneRelease(t *testing.T) {
 	must(t, model.Write(filepath.Join(build, "release.json"), release))
 	must(t, os.WriteFile(filepath.Join(build, "root.json"), read(t, root), 0644))
 	for _, path := range []string{"Orchard", "game/versions/42/gdupdater-agent", "game/versions/42/orchard"} {
-		must(t, os.WriteFile(filepath.Join(prepared, "Orchard", path), read(t, "/bin/true"), 0755))
+		must(t, os.WriteFile(filepath.Join(prepared, "Orchard", path), testkit.LinuxExecutable(), 0755))
 	}
 	pack := []byte{0, 4, 5, 0xff}
 	must(t, os.WriteFile(filepath.Join(build, "data", "orchard.pck"), pack, 0644))

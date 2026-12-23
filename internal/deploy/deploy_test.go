@@ -25,6 +25,7 @@ import (
 	"github.com/cafecito-games/gdupdater/internal/bundle"
 	"github.com/cafecito-games/gdupdater/internal/feed"
 	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/cafecito-games/gdupdater/internal/testkit"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
@@ -59,7 +60,7 @@ func fixture(t *testing.T) Options {
 
 func publish(t *testing.T, o Options, build int) {
 	t.Helper()
-	publishTarget(t, o, build, model.Linux, "/bin/true")
+	publishTarget(t, o, build, model.Linux, testkit.WriteLinuxExecutable(t))
 }
 
 func publishTarget(t *testing.T, o Options, build int, target, executable string) {

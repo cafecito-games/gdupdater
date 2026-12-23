@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-//go:build linux && amd64
-
 package bundle
 
 import (
@@ -19,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/cafecito-games/gdupdater/internal/testkit"
 )
 
 func must(t *testing.T, err error) {
@@ -179,7 +178,7 @@ func TestPrepareRejectsDirtyExportAndInvalidOptions(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, stamp)
 	must(t, model.Write(p, map[string]string{"target": model.Target, "preset": "Linux", "version": "old"}))
-	must(t, copyFile("/bin/true", filepath.Join(dir, "orchard"), 0755))
+	must(t, os.WriteFile(filepath.Join(dir, "orchard"), testkit.LinuxExecutable(), 0755))
 	if err := checkExport(dir, release()); err == nil {
 		t.Fatal("accepted outdated addon")
 	}
