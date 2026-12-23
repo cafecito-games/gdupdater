@@ -13,7 +13,13 @@ umask 077
 private="${RUNNER_TEMP:?}/orchard-private"
 work=$(mktemp -d "$RUNNER_TEMP/orchard-submit.XXXXXXXX")
 keychain="$work/signing.keychain-db"
+existing=()
+while IFS= read -r entry; do
+    existing+=("$entry")
+done < <(/usr/bin/security list-keychains -d user | sed -n 's/^[[:space:]]*"\(.*\)"$/\1/p')
+[[ ${#existing[@]} -gt 0 ]] || exit 2
 cleanup() {
+    /usr/bin/security list-keychains -d user -s "${existing[@]}" || true
     /usr/bin/security delete-keychain "$keychain" >/dev/null 2>&1 || true
     rm -rf "$work" "$private"
 }
@@ -25,17 +31,24 @@ for name in identity.base64 password key-id issuer key.base64; do
     [[ -f "$private/$name" && ! -L "$private/$name" && -s "$private/$name" ]] || exit 2
 done
 nonce=$(/usr/bin/uuidgen)
+echo "Importing the test signing identity"
 /usr/bin/security create-keychain -p "$nonce" "$keychain"
+/usr/bin/security set-keychain-settings -lut 3600 "$keychain"
 /usr/bin/security unlock-keychain -p "$nonce" "$keychain"
 "$RUNNER_TEMP/import-identity" "$private" "$keychain"
 rm "$private/identity.base64" "$private/password"
 /usr/bin/security set-key-partition-list -S apple-tool:,apple: -s -k "$nonce" "$keychain" >/dev/null
 unset nonce
+# Even with codesign --keychain, certificate chain construction requires
+# the standard user search list. Only change it on the disposable runner.
+/usr/bin/security list-keychains -d user -s "$keychain" "${existing[@]}"
+echo "Validating Developer ID for the expected team"
 identity=$(/usr/bin/security find-identity -v -p codesigning "$keychain" |
     awk -v team="$GDUPDATER_TEAM_ID" '/"Developer ID Application: / && index($0, "(" team ")") {print $2}')
 [[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "Expected one matching Developer ID Application." >&2; exit 1; }
 
 sign() {
+    echo "Signing ${1##*/}"
     /usr/bin/codesign --force --timestamp --options runtime --keychain "$keychain" --sign "$identity" "$1"
 }
 # Archive only the named Orchard apps. Never include the parent workspace
@@ -63,6 +76,7 @@ done
 /usr/bin/ditto -c -k --keepParent "$work/apps" "$work/submit.zip"
 
 /usr/bin/base64 -D -i "$private/key.base64" -o "$work/connect.p8"
+echo "Submitting five sealed apps for notarization"
 # The key and certificate passphrase are never passed on a command line.
 # Apple's CLI requires the public key and issuer identifiers as arguments.
 if ! /usr/bin/xcrun notarytool submit "$work/submit.zip" --wait --timeout 25m \

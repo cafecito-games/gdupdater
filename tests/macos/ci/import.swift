@@ -15,9 +15,18 @@ func importIdentity(_ directory: URL, _ destination: String) -> Bool {
     var keychain: SecKeychain?
     guard SecKeychainOpen(destination, &keychain) == errSecSuccess,
           let keychain else { return false }
+    // Equivalent to security import -T /usr/bin/codesign, without putting
+    // the PKCS#12 password on the command line.
+    var signer: SecTrustedApplication?
+    var access: SecAccess?
+    guard SecTrustedApplicationCreateFromPath("/usr/bin/codesign", &signer) == errSecSuccess,
+          let signer,
+          SecAccessCreate("Orchard CI" as CFString, [signer] as CFArray, &access) == errSecSuccess,
+          let access else { return false }
     let options: [String: Any] = [
         kSecImportExportPassphrase as String: passphrase,
         kSecImportExportKeychain as String: keychain,
+        kSecImportExportAccess as String: access,
     ]
     var items: CFArray?
     let status = SecPKCS12Import(bytes as CFData, options as CFDictionary, &items)
