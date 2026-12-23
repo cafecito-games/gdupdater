@@ -96,7 +96,9 @@ func walkFiles(root *os.Root, allowLinks bool, visit func(string, fs.FileInfo) e
 	})
 }
 
-func archive(src, output string, release model.Release) (string, int64, error) {
+// archive writes src as a package for release. An initial archive contains
+// the whole first-install layout instead of a single version directory.
+func archive(src, output string, release model.Release, initial bool) (string, int64, error) {
 	root, err := os.OpenRoot(src)
 	if err != nil {
 		return "", 0, err
@@ -111,7 +113,7 @@ func archive(src, output string, release model.Release) (string, int64, error) {
 	if release.Target == model.Windows || release.Target == model.MacOS {
 		err = writeZIP(root, out, release.Target == model.MacOS)
 	} else {
-		err = writeTar(root, out, release.Entrypoint)
+		err = writeTar(root, out, release.Entrypoint, initial)
 	}
 	err = errors.Join(err, file.Sync(), file.Close())
 	if err != nil {
@@ -127,7 +129,7 @@ func archive(src, output string, release model.Release) (string, int64, error) {
 	return hex.EncodeToString(hash.Sum(nil)), info.Size(), nil
 }
 
-func writeTar(root *os.Root, out io.Writer, entrypoint string) error {
+func writeTar(root *os.Root, out io.Writer, entrypoint string, initial bool) error {
 	z, _ := gzip.NewWriterLevel(out, gzip.BestSpeed)
 	t := tar.NewWriter(z)
 	err := walk(root, func(name string, info fs.FileInfo) error {
@@ -139,7 +141,9 @@ func writeTar(root *os.Root, out io.Writer, entrypoint string) error {
 		}
 		if info.IsDir() {
 			header.Typeflag, header.Size, header.Mode = tar.TypeDir, 0, 0755
-			if strings.HasSuffix(name, "/game/state") {
+			// Only the installation's own state directory is private. A game
+			// may ship a content directory whose path ends the same way.
+			if _, rest, _ := strings.Cut(name, "/"); initial && rest == "game/state" {
 				header.Mode = 0700
 			}
 		}
@@ -250,10 +254,11 @@ func extract(ctx context.Context, in *os.File, dest string, expected model.Relea
 	if err != nil {
 		return err
 	}
-	parent := filepath.Dir(dest)
-	if err := realParents(parent, nil); err != nil {
+	parent, err := extractionParent(filepath.Dir(dest))
+	if err != nil {
 		return err
 	}
+	dest = filepath.Join(parent, filepath.Base(dest))
 	if err := os.Mkdir(dest, 0700); err != nil {
 		return err
 	}
@@ -286,6 +291,29 @@ func extract(ctx context.Context, in *os.File, dest string, expected model.Relea
 		return errors.Join(err, os.RemoveAll(dest))
 	}
 	return nil
+}
+
+// extractionParent returns the canonical location of the directory that will
+// hold a new extraction. An installation may live below a linked directory,
+// such as a relocated home or temporary directory, so links in the ancestors
+// are resolved once. The parent itself must be a real directory: a link
+// planted in its place would redirect the new tree somewhere else.
+func extractionParent(parent string) (string, error) {
+	info, err := os.Lstat(parent)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || (reparse(info) && !systemTemporaryLink(parent, info)) {
+		return "", fmt.Errorf("cannot extract below %q: expected a directory, not a link", parent)
+	}
+	resolved, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	if err := realParents(resolved, nil); err != nil {
+		return "", fmt.Errorf("cannot extract below %q: %w", parent, err)
+	}
+	return resolved, nil
 }
 
 func unpack(in io.Reader, dest, entrypoint string) error {

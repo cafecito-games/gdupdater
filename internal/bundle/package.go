@@ -40,7 +40,7 @@ func Package(input, output, notes string) (model.Record, error) {
 	target := record.Release.Target
 	record.Initial, record.Payload = archiveNames(target)
 	err = stage(output, func(tmp string) error {
-		record.SHA256, record.Size, err = archive(version, filepath.Join(tmp, record.Payload), record.Release)
+		record.SHA256, record.Size, err = archive(version, filepath.Join(tmp, record.Payload), record.Release, false)
 		if err != nil {
 			return err
 		}
@@ -54,10 +54,10 @@ func Package(input, output, notes string) (model.Record, error) {
 			if err := os.RemoveAll(check); err != nil {
 				return err
 			}
-			err = copyFile(payload, filepath.Join(tmp, record.Initial), 0644)
+			err = linkOrCopy(payload, filepath.Join(tmp, record.Initial), 0644)
 			record.InitialSHA256, record.InitialSize = record.SHA256, record.Size
 		} else {
-			record.InitialSHA256, record.InitialSize, err = archive(input, filepath.Join(tmp, record.Initial), record.Release)
+			record.InitialSHA256, record.InitialSize, err = archive(input, filepath.Join(tmp, record.Initial), record.Release, true)
 		}
 		if err != nil {
 			return err
