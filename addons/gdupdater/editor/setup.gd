@@ -177,9 +177,12 @@ func _stale() -> bool:
 
 
 func _settings_changed() -> bool:
-	return not _options.is_empty() and (
-		ProjectSettings.get_setting(_BASE, null) != false
-		or ProjectSettings.get_setting(_OVERRIDE, null) != true
+	return (
+			not _options.is_empty()
+			and (
+					ProjectSettings.get_setting(_BASE, null) != false
+					or ProjectSettings.get_setting(_OVERRIDE, null) != true
+			)
 	)
 
 
@@ -232,12 +235,14 @@ func _apply() -> void:
 		refresh(_plugin)
 		_message.text = "Could not save export_presets.cfg. Check permissions and review again."
 		return
-	if _register.button_pressed and _autoload().is_empty():
+	var register: bool = _register.button_pressed and _autoload().is_empty()
+	var settings: bool = _settings_changed()
+	if register:
 		_plugin.add_autoload_singleton("GameUpdater", _SCRIPT)
-	if _settings_changed():
+	if settings:
 		ProjectSettings.set_setting(_BASE, false)
 		ProjectSettings.set_setting(_OVERRIDE, true)
-	var result: Error = ProjectSettings.save()
+	var result: Error = ProjectSettings.save() if register or settings else OK
 	refresh(_plugin)
 	if result != OK:
 		_message.text = "Could not save project.godot. Check permissions and both project files."

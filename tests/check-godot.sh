@@ -101,7 +101,7 @@ export PATH="$work/conflict:$PATH"
 cp "$project/tests/editor.gd" "$project/addons/editor_test/plugin.gd"
 printf '[plugin]\nname="Editor test"\ndescription="GDUpdater smoke test"\nauthor="Tests"\nversion="1"\nscript="plugin.gd"\n' > "$project/addons/editor_test/plugin.cfg"
 sed -i 's|"res://addons/gdupdater/plugin.cfg"|"res://addons/gdupdater/plugin.cfg", "res://addons/editor_test/plugin.cfg"|' "$project/project.godot"
-run_godot --editor --quit-after 3000
+run_godot --editor --max-fps 60 --quit-after 3000
 grep -F 'GDUpdater editor checks passed' "$work/output" || { tail -30 "$work/output"; exit 1; }
 if [ "${1:-}" = --editor ]; then
     diff -qr "$fixture/prepared" "$fixture/cli-prepared"

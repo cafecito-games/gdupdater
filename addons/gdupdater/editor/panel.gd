@@ -73,7 +73,8 @@ func open_for(plugin: EditorPlugin) -> void:
 	_setup.refresh(plugin)
 	popup_centered_clamped(Vector2i(Vector2(760, 740) * EditorInterface.get_editor_scale()), 0.9)
 	if not _busy:
-		_edited()
+		if not _result.text.begins_with("Completed "):
+			_edited()
 		_dispatch("version")
 
 
@@ -288,6 +289,11 @@ func _update_buttons() -> void:
 func _pressed(action: String) -> void:
 	if _actions[action].disabled:
 		return
+	if action == "verify":
+		var url: String = _fields["Remote"].text
+		if "@" in url or "?" in url or "#" in url:
+			_result.text = "Use a public feed without credentials, query or fragment."
+			return
 	if action == "publish":
 		_confirm.dialog_text = _publication(_preview["publish"])
 		_confirm.popup_centered_clamped(Vector2i.ZERO, 0.8)
@@ -327,8 +333,10 @@ func _dispatch(action: String, approved: String = "") -> void:
 	var args: PackedStringArray = _args(action)
 	_busy = true
 	_update_buttons()
-	_result.text = "Running " + action.replace("_", " ") + "…"
-	if action != "version":
+	if action == "version":
+		_tool.text = "Checking bundled CLI…"
+	else:
+		_result.text = "Running " + action.replace("_", " ") + "…"
 		_command = CLI.command(args)
 		_copy.disabled = false
 	# The worker belongs to the editor, so closing the panel cannot stop a commit.
@@ -350,14 +358,18 @@ func _finished(
 	_compatible = compatible
 	_tool.text = "Pinned CLI ready" if compatible else problem
 	var command: String = action.trim_prefix("check_")
-	_preview.erase(command)
+	if action in ["prepare", "package", "publish"]:
+		_preview.clear()
+	else:
+		_preview.erase(command)
 	if not compatible or not problem.is_empty():
 		_result.text = problem
 	elif revision != _revision:
 		_result.text = "Inputs changed. Review the previous command output and preview again."
 	elif action == "version":
 		_tool.text = "GDUpdater %s  •  %s" % [result["version"], result["host"]]
-		_result.text = "Choose Prepare to validate a fresh Godot export."
+		if _result.text.is_empty():
+			_result.text = "Choose Prepare to validate a fresh Godot export."
 	elif action.begins_with("check_"):
 		var snapshot: String = JSON.stringify(result)
 		if not approved.is_empty() and snapshot == approved and visible:
@@ -369,7 +381,6 @@ func _finished(
 			heading = "Preview changed or panel closed. Review again before writing.\n"
 		_result.text = heading + JSON.stringify(result, "  ")
 	else:
-		_preview.clear()
 		_result.text = "Completed " + action + "\n" + JSON.stringify(result, "  ")
 	_update_buttons()
 

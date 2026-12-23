@@ -62,7 +62,7 @@ tasks:
     deps: [build]
     cmds:
       - go vet -tags=e2e ./cmd/... ./internal/... ./tests
-      - go test -v ./internal/model ./internal/agent ./internal/launch ./internal/bundle ./cmd/gdupdater
+      - go test -v -tags=e2e ./internal/model ./internal/agent ./internal/launch ./internal/bundle ./cmd/gdupdater
       - mkdir -p out/fixture-tools
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w" -o out/fixture-tools/ ./cmd/gdupdater
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w -H=windowsgui" -o out/fixture-tools/ ./cmd/gdupdater-agent ./cmd/gdupdater-boot
@@ -89,3 +89,13 @@ tasks:
     deps: [build]
     cmds:
       - sh tests/check-godot.sh --editor
+  prepare:e2e:macos:
+    desc: Assemble isolated Apple Silicon Orchard bundles for publisher signing
+    platforms: [darwin/arm64]
+    cmds:
+      - go test -v -count=1 -tags=macsigned -timeout=20m -run '^TestPrepareMacOrchard$' ./tests/macos
+  test:e2e:macos:
+    desc: Exercise signed and notarized Apple Silicon Orchard updates on APFS
+    platforms: [darwin/arm64]
+    cmds:
+      - go test -v -count=1 -tags=macsigned -timeout=20m -run '^TestSignedMacOrchard$' ./tests/macos

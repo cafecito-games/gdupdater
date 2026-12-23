@@ -287,6 +287,23 @@ func TestRotationAndExpiry(t *testing.T) {
 	must(t, Publish(repo, keys, nil, 0, false))
 	_, err = Check(t.Context(), release, rootPath, cache)
 	must(t, err)
+	// Restore the bridge for fresh installations. An older installation must
+	// also accept an actual release after crossing the root boundary.
+	must(t, root.ToFile(rotated, false))
+	must(t, root.ToFile(rootPath, false))
+	must(t, os.Remove(filepath.Join(keys, "root.key")))
+	next := release
+	next.Build += 3
+	must(t, Publish(repo, keys, []model.Record{fixture(t, rootPath, next, "pears")}, 43, false))
+	bundled := filepath.Join(repo, "metadata", "1.root.json")
+	for _, state := range []string{cache, t.TempDir()} {
+		got, err := Check(t.Context(), release, bundled, state)
+		must(t, err)
+		if got.Release != next || got.Minimum != 43 {
+			t.Fatalf("post-rotation candidate: %+v", got)
+		}
+	}
+	must(t, Verify(t.Context(), repo, bundled))
 }
 
 func TestTransferLimits(t *testing.T) {
