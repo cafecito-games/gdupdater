@@ -1,0 +1,9 @@
+[package]
+name = "gdupdater"
+addon_path = "addons/gdupdater"
+version = "0.1.0-dev"
+
+[package.slices]
+"linux.x86_64" = ["bin/linux-x86_64/**"]
+"windows.x86_64" = ["bin/windows-x86_64/**"]
+"macos.arm64" = ["bin/macos-arm64/**"]

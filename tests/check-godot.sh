@@ -13,7 +13,7 @@ project="$work/project"
 addon=addons/gdupdater
 mkdir -p "$project/$addon" "$project/tests"
 cp -R examples/game/.gdkit "$project"
-cp examples/game/project.godot examples/game/export_presets.cfg examples/game/fruit.txt \
+cp examples/game/project.godot examples/game/export_presets.cfg examples/game/fruit.txt examples/game/icon.png \
     examples/game/orchard.* "$project"
 cp examples/game/tests/* "$project/tests/"
 cp tests/orchard_driver.gd* "$project/"
@@ -57,15 +57,17 @@ grep -F 'GDUpdater runtime checks passed' "$work/output"
 
 # Exercise the actual editor hook and preset. No templates needed for PCKs.
 rm "$project/orchard_driver.gd" "$project/orchard_driver.gd.uid"
-for preset in Linux Windows; do
+for preset in Linux Windows macOS; do
     target=$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]')
+    target="$target-x86_64"
+    if [ "$preset" = macOS ]; then target=macos-arm64; fi
     mkdir "$work/$preset"
     run_godot --export-pack "$preset" "$work/$preset/direct.pck"
-    printf '{"preset":"%s","target":"%s-x86_64","version":"0.1.0-dev"}\n' "$preset" "$target" |
+    printf '{"preset":"%s","target":"%s","version":"0.1.0-dev"}\n' "$preset" "$target" |
         cmp - "$work/$preset/gdupdater-export.json"
 done
 sed -i 's/^custom_features=.*/custom_features=""/' "$project/export_presets.cfg"
-for preset in Linux Windows; do
+for preset in Linux Windows macOS; do
     mkdir "$work/$preset/ordinary"
     run_godot --export-pack "$preset" "$work/$preset/ordinary/game.pck"
     test ! -e "$work/$preset/ordinary/gdupdater-export.json"

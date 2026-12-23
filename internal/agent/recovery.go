@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+//go:build (linux || windows) && amd64
+
 package agent
 
 import (
@@ -17,41 +19,31 @@ import (
 	"github.com/cafecito-games/gdupdater/internal/model"
 )
 
-// Only the confirmed selector authorizes an ordinary launch. In particular,
-// losing the supervisor during a trial never exposes the trial to the boot path.
-type transaction struct {
-	Protocol int            `json:"protocol"`
-	ID       string         `json:"id"`
-	Phase    string         `json:"phase"`
-	Previous model.Selector `json:"previous"`
-	Next     int            `json:"next"`
-	Digest   string         `json:"sha256"`
-	PID      int            `json:"pid,omitempty"`
-	Deadline int64          `json:"deadline_ms,omitempty"`
-	Reason   string         `json:"reason,omitempty"`
-}
-
-func (t transaction) failed() bool { return t.Phase == "failed" || t.Phase == "reported" }
-
-type acknowledgement struct {
-	Protocol int    `json:"protocol"`
-	ID       string `json:"id"`
-	Build    int    `json:"build"`
-	PID      int    `json:"pid"`
-}
-
-func (t transaction) ack() acknowledgement {
-	return acknowledgement{1, t.ID, t.Next, t.PID}
+func attach() (*session, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(self)
+	game := filepath.Dir(filepath.Dir(dir))
+	s := &session{game: game, state: filepath.Join(game, "state"), root: filepath.Join(dir, "root.json"), pid: os.Getppid()}
+	if err := model.Read(filepath.Join(dir, "release.json"), &s.current); err != nil {
+		return nil, err
+	}
+	r, exe, err := launch.Resolve(game, s.current.Selector())
+	if err != nil || r != s.current || dir != launch.BuildDir(game, r.Build) || s.pid <= 1 {
+		return nil, errors.New("invalid installation")
+	}
+	if err := launch.Directory(s.state); err != nil {
+		return nil, err
+	}
+	if err := s.readPolicy(); err != nil {
+		return nil, err
+	}
+	return s.bind(exe)
 }
 
 func (s *session) selector() string { return filepath.Join(s.game, "current.json") }
-func (s *session) journal() string  { return filepath.Join(s.state, "transaction.json") }
-func (s *session) receipt() string  { return filepath.Join(s.state, "ack.json") }
-
-func (s *session) save(phase string) error {
-	s.tx.Phase = phase
-	return model.Write(s.journal(), s.tx)
-}
 
 func (s *session) begin(ctx context.Context) error {
 	var active model.Selector
@@ -94,9 +86,8 @@ func (s *session) reconcile() error {
 	t := s.tx
 	next := t.Previous
 	next.Build = t.Next
-	if t.Protocol != 1 || t.ID == "" || t.Previous.Validate() != nil || next.Validate() != nil ||
-		t.Next <= t.Previous.Build || len(t.Digest) != 64 {
-		return invalidState
+	if err := t.validate(); err != nil {
+		return err
 	}
 	if active == next && active == s.current.Selector() {
 		if t.Phase == "confirmed" {
@@ -146,40 +137,10 @@ func (s *session) confirm(ctx context.Context) error {
 	if s.tx.Phase != "trial" {
 		return nil
 	}
-	var t transaction
-	if err := model.Read(s.journal(), &t); err != nil {
-		return err
-	}
-	if t != s.tx || t.PID != s.pid || t.Next != s.current.Build || time.Now().UnixMilli() >= t.Deadline {
+	if s.tx.PID != s.pid {
 		return invalidState
 	}
-	if err := model.Write(s.receipt(), t.ack()); err != nil {
-		return err
-	}
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return model.Error("launch_failed", errors.New("no supervisor commit"))
-		case <-tick.C:
-			var latest transaction
-			if err := model.Read(s.journal(), &latest); err != nil {
-				return err
-			}
-			if t.ID != latest.ID || latest.failed() {
-				return invalidState
-			}
-			if latest.Phase == "confirmed" {
-				s.tx = latest
-				return nil
-			}
-		}
-	}
+	return s.acknowledge(ctx)
 }
 
 func (s *session) start(sel model.Selector) (*exec.Cmd, error) {

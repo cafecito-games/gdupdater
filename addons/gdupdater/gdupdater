@@ -1,0 +1,16 @@
+#!/bin/sh
+# Copyright (c) 2026 Cafecito Games LLC
+# SPDX-License-Identifier: MIT
+set -eu
+case "$(uname -sm)" in
+  'Linux x86_64') target=linux-x86_64 ;;
+  'Darwin arm64') target=macos-arm64 ;;
+  *) echo 'GDUpdater requires Linux x86-64 or macOS arm64 on this host.' >&2; exit 2 ;;
+esac
+base=$(CDPATH='' cd -P "$(dirname "$0")" && pwd)
+tool="$base/bin/$target/gdupdater"
+if [ ! -x "$tool" ]; then
+  echo "Missing executable at $tool. Reinstall the matching GDUpdater addon and host slice." >&2
+  exit 1
+fi
+exec "$tool" "$@"

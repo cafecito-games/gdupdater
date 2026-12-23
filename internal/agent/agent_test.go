@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+//go:build (linux || windows) && amd64
+
 package agent
 
 import (

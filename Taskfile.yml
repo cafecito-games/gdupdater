@@ -13,7 +13,7 @@ tasks:
     cmds:
       - mkdir -p out/bin
       - go build -trimpath -ldflags="-s -w" -o out/bin/ ./cmd/gdupdater
-      - go build -trimpath -ldflags="-s -w {{if eq OS "windows"}}-H=windowsgui{{end}}" -o out/bin/ ./cmd/gdupdater-boot ./cmd/gdupdater-agent
+      - go build -trimpath -ldflags="-s -w {{if eq OS "windows"}}-H=windowsgui{{end}}" -o out/bin/ {{if ne OS "darwin"}}./cmd/gdupdater-boot{{end}} ./cmd/gdupdater-agent
   vet:
     desc: Check Go packages including the native integration harness
     cmds:
@@ -62,7 +62,7 @@ tasks:
     deps: [build]
     cmds:
       - go vet -tags=e2e ./cmd/... ./internal/... ./tests
-      - go test -v ./internal/model ./internal/agent ./internal/launch
+      - go test -v ./internal/model ./internal/agent ./internal/launch ./internal/bundle ./cmd/gdupdater
       - mkdir -p out/fixture-tools
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w" -o out/fixture-tools/ ./cmd/gdupdater
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w -H=windowsgui" -o out/fixture-tools/ ./cmd/gdupdater-agent ./cmd/gdupdater-boot
@@ -73,3 +73,8 @@ tasks:
     cmds:
       - go test -v -count=1 ./internal/macbundle
       - go test -v -count=1 -tags=e2e -timeout=15m ./tests/macos
+  dist:
+    desc: Assemble manual, standalone and sliced gpm downloads under dist/VERSION
+    platforms: [linux/amd64]
+    cmds:
+      - go run ./packaging

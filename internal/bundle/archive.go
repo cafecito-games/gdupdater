@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Package bundle constructs and inspects complete Linux and Windows game distributions.
+// Package bundle constructs and inspects complete desktop game distributions.
 package bundle
 
 import (
@@ -65,6 +65,10 @@ func (b *budget) add(name string, size int64) error {
 // walk visits regular files and directories in deterministic order. Both the
 // publisher and extractor enforce the same limits on the game tree.
 func walk(root *os.Root, visit func(string, fs.FileInfo) error) error {
+	return walkFiles(root, false, visit)
+}
+
+func walkFiles(root *os.Root, allowLinks bool, visit func(string, fs.FileInfo) error) error {
 	var limits budget
 	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == "." {
@@ -74,7 +78,8 @@ func walk(root *os.Root, visit func(string, fs.FileInfo) error) error {
 		if err != nil {
 			return err
 		}
-		if (!info.IsDir() && !info.Mode().IsRegular()) || info.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+		link := allowLinks && info.Mode().Type() == fs.ModeSymlink
+		if (!info.IsDir() && !info.Mode().IsRegular() && !link) || info.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
 			return fmt.Errorf("unsupported file type or mode for %q", name)
 		}
 		if err := checkLinks(root, name, info); err != nil {
@@ -103,8 +108,8 @@ func archive(src, output string, release model.Release) (string, int64, error) {
 	}
 	hash := sha256.New()
 	out := io.MultiWriter(file, hash)
-	if release.Target == model.Windows {
-		err = writeZIP(root, out)
+	if release.Target == model.Windows || release.Target == model.MacOS {
+		err = writeZIP(root, out, release.Target == model.MacOS)
 	} else {
 		err = writeTar(root, out, release.Entrypoint)
 	}
@@ -174,7 +179,7 @@ func openArchive(archive string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > model.MaxPackage {
+	if !info.Mode().IsRegular() || reparse(info) || info.Size() <= 0 || info.Size() > model.MaxPackage {
 		return nil, errors.New("invalid compressed package")
 	}
 	return os.Open(archive)
@@ -235,9 +240,9 @@ func extract(ctx context.Context, in *os.File, dest string, expected model.Relea
 	}
 	hash := sha256.New()
 	stream := cancellable{ctx, io.LimitReader(in, model.MaxPackage+1)}
-	if expected.Target == model.Windows {
+	if expected.Target == model.Windows || expected.Target == model.MacOS {
 		// ZIP requires random access. Rehash the same descriptor after use.
-		err = unpackZIP(ctx, in, dest)
+		err = unpackZIP(ctx, in, dest, expected.Target == model.MacOS)
 		if err == nil && digest != "" {
 			if _, err = in.Seek(0, io.SeekStart); err == nil {
 				_, err = io.Copy(hash, stream)

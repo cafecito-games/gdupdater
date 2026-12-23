@@ -13,7 +13,6 @@ import (
 
 	"github.com/cafecito-games/gdupdater/internal/bundle"
 	"github.com/cafecito-games/gdupdater/internal/feed"
-	"github.com/cafecito-games/gdupdater/internal/launch"
 	"github.com/cafecito-games/gdupdater/internal/model"
 )
 
@@ -45,30 +44,6 @@ func (s *session) readPolicy() error {
 	s.leave = time.Duration(policy.Leave) * time.Second
 	s.trial = time.Duration(policy.Trial) * time.Second
 	return nil
-}
-
-func attach() (*session, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	dir := filepath.Dir(self)
-	game := filepath.Dir(filepath.Dir(dir))
-	s := &session{game: game, state: filepath.Join(game, "state"), root: filepath.Join(dir, "root.json"), pid: os.Getppid()}
-	if err := model.Read(filepath.Join(dir, "release.json"), &s.current); err != nil {
-		return nil, err
-	}
-	r, exe, err := launch.Resolve(game, s.current.Selector())
-	if err != nil || r != s.current || dir != launch.BuildDir(game, r.Build) || s.pid <= 1 {
-		return nil, errors.New("invalid installation")
-	}
-	if err := launch.Directory(s.state); err != nil {
-		return nil, err
-	}
-	if err := s.readPolicy(); err != nil {
-		return nil, err
-	}
-	return s.bind(exe)
 }
 
 func (s *session) refresh(ctx context.Context) (*feed.Candidate, error) {

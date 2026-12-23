@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
 )
@@ -16,7 +17,7 @@ import (
 const recordFile = "record.json"
 
 func archiveNames(target string) (string, string) {
-	if target == model.Windows {
+	if target == model.Windows || target == model.MacOS {
 		return "initial.zip", "payload.zip"
 	}
 	return "initial.tar.gz", "payload.tar.gz"
@@ -43,7 +44,21 @@ func Package(input, output, notes string) (model.Record, error) {
 		if err != nil {
 			return err
 		}
-		record.InitialSHA256, record.InitialSize, err = archive(input, filepath.Join(tmp, record.Initial), record.Release)
+		if target == model.MacOS {
+			// Reopen the exact distribution on a Mac before releasing it.
+			payload := filepath.Join(tmp, record.Payload)
+			check := filepath.Join(tmp, "validation")
+			if err := Extract(payload, check, record.Release); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(check); err != nil {
+				return err
+			}
+			err = copyFile(payload, filepath.Join(tmp, record.Initial), 0644)
+			record.InitialSHA256, record.InitialSize = record.SHA256, record.Size
+		} else {
+			record.InitialSHA256, record.InitialSize, err = archive(input, filepath.Join(tmp, record.Initial), record.Release)
+		}
 		if err != nil {
 			return err
 		}
@@ -63,9 +78,16 @@ func checkLayout(input string, release *model.Release) (string, error) {
 		return "", errors.New("expected a single prepared game folder")
 	}
 	name := entries[0].Name()
+	if strings.HasSuffix(name, ".app") {
+		if model.Target != model.MacOS {
+			return "", errors.New("packaging signed macOS apps requires Apple Silicon macOS")
+		}
+		*release, err = checkMac(input)
+		return input, err
+	}
 	dir := filepath.Join(input, name)
 	game := filepath.Join(dir, "game")
-	if err := contents(dir, 2); err != nil {
+	if err := checkDir(dir); err != nil {
 		return "", err
 	}
 	if err := contents(game, 3); err != nil {
@@ -83,6 +105,9 @@ func checkLayout(input string, release *model.Release) (string, error) {
 		return "", err
 	}
 	if err := s.Validate(); err != nil {
+		return "", err
+	}
+	if err := launcherContents(dir, s.Target); err != nil {
 		return "", err
 	}
 	version := filepath.Join(versions, strconv.Itoa(s.Build))

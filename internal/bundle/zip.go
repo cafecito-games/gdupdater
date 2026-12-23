@@ -52,16 +52,21 @@ func (n windowsNames) add(name string) error {
 	return nil
 }
 
-func writeZIP(root *os.Root, out io.Writer) error {
+func writeZIP(root *os.Root, out io.Writer, mac bool) error {
 	z := zip.NewWriter(out)
 	z.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) { return flate.NewWriter(w, flate.BestSpeed) })
 	names := windowsNames{}
-	err := walk(root, func(name string, info fs.FileInfo) error {
-		if err := names.add(name); err != nil {
-			return err
+	write := func(name string, info fs.FileInfo) error {
+		if !mac {
+			if err := names.add(name); err != nil {
+				return err
+			}
 		}
 		header := zip.FileHeader{Name: name, Method: zip.Deflate, ModifiedDate: 33} // 1980-01-01
 		header.SetMode(0644)
+		if mac {
+			header.SetMode(info.Mode())
+		}
 		if info.IsDir() {
 			header.Name += "/"
 			header.Method = zip.Store
@@ -71,6 +76,14 @@ func writeZIP(root *os.Root, out io.Writer) error {
 		if err != nil || info.IsDir() {
 			return err
 		}
+		if info.Mode().Type() == fs.ModeSymlink {
+			target, err := root.Readlink(name)
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(member, target)
+			return err
+		}
 		f, err := root.Open(name)
 		if err != nil {
 			return err
@@ -78,7 +91,13 @@ func writeZIP(root *os.Root, out io.Writer) error {
 		defer f.Close()
 		_, err = io.CopyN(member, f, info.Size())
 		return err
-	})
+	}
+	var err error
+	if mac {
+		_, err = walkMac(root, false, write)
+	} else {
+		err = walk(root, write)
+	}
 	return errors.Join(err, z.Close())
 }
 
@@ -103,6 +122,25 @@ func readZIP(in *os.File) (*zip.Reader, error) {
 		count == 0 || count > maxEntries || size > maxEntries*(maxPath+128) || start+size != offset || le.Uint16(end[20:]) != 0 {
 		return nil, errors.New("invalid ZIP directory or excessive entry count")
 	}
+	// A forged count wraps after 65535 members. Check the record boundaries
+	// before letting archive/zip allocate based on the directory contents.
+	cursor := start
+	for range count {
+		var header [46]byte
+		if _, err := in.ReadAt(header[:], cursor); err != nil {
+			return nil, err
+		}
+		if string(header[:4]) != "PK\x01\x02" || le.Uint16(header[28:]) > maxPath+1 {
+			return nil, errors.New("invalid ZIP central record")
+		}
+		cursor += int64(len(header)) + int64(le.Uint16(header[28:])) + int64(le.Uint16(header[30:])) + int64(le.Uint16(header[32:]))
+		if cursor > offset {
+			return nil, errors.New("truncated ZIP central record")
+		}
+	}
+	if cursor != offset {
+		return nil, errors.New("inconsistent ZIP directory length")
+	}
 	z, err := zip.NewReader(in, info.Size())
 	if err != nil {
 		return nil, err
@@ -113,7 +151,7 @@ func readZIP(in *os.File) (*zip.Reader, error) {
 	return z, nil
 }
 
-func unpackZIP(ctx context.Context, in *os.File, dest string) error {
+func unpackZIP(ctx context.Context, in *os.File, dest string, mac bool) error {
 	z, err := readZIP(in)
 	if err != nil {
 		return err
@@ -124,6 +162,7 @@ func unpackZIP(ctx context.Context, in *os.File, dest string) error {
 	}
 	defer root.Close()
 	names := windowsNames{}
+	var app appIndex
 	var limits budget
 	for _, member := range z.File {
 		if err := ctx.Err(); err != nil {
@@ -131,16 +170,36 @@ func unpackZIP(ctx context.Context, in *os.File, dest string) error {
 		}
 		mode := member.Mode()
 		name := strings.TrimSuffix(member.Name, "/")
-		if err := names.add(name); err != nil {
-			return err
-		}
 		if err := limits.add(name, int64(member.UncompressedSize64)); err != nil {
 			return err
 		}
+		link := mac && mode.Type() == fs.ModeSymlink
 		if member.NonUTF8 || member.Flags & ^uint16(0x808) != 0 || member.ExternalAttrs&0x400 != 0 ||
-			(mode.Type() != 0 && mode.Type() != fs.ModeDir) || mode&(fs.ModeSticky|fs.ModeSetuid|fs.ModeSetgid) != 0 ||
+			(mode.Type() != 0 && mode.Type() != fs.ModeDir && !link) || mode&(fs.ModeSticky|fs.ModeSetuid|fs.ModeSetgid) != 0 ||
 			(member.Method != zip.Store && member.Method != zip.Deflate) {
 			return errors.New("unsupported ZIP mode, reparse point, link or encoding")
+		}
+		if mac {
+			var target string
+			if link {
+				r, err := member.Open()
+				if err != nil {
+					return err
+				}
+				data, err := io.ReadAll(io.LimitReader(r, maxPath+1))
+				if err := errors.Join(err, r.Close()); err != nil {
+					return err
+				}
+				target = string(data)
+			}
+			if err := app.add(name, mode, target); err != nil {
+				return err
+			}
+			if link {
+				continue
+			}
+		} else if err := names.add(name); err != nil {
+			return err
 		}
 		if mode.IsDir() {
 			if name == member.Name || member.UncompressedSize64 != 0 || member.CompressedSize64 != 0 {
@@ -155,10 +214,17 @@ func unpackZIP(ctx context.Context, in *os.File, dest string) error {
 		if err != nil {
 			return err
 		}
-		err = writeEntry(root, name, int64(member.UncompressedSize64), strings.HasSuffix(strings.ToLower(name), ".exe"), cancellable{ctx, reader})
+		execBit := strings.HasSuffix(strings.ToLower(name), ".exe")
+		if mac {
+			execBit = mode&0100 != 0
+		}
+		err = writeEntry(root, name, int64(member.UncompressedSize64), execBit, cancellable{ctx, reader})
 		if err := errors.Join(err, reader.Close()); err != nil {
 			return err
 		}
+	}
+	if mac {
+		return errors.Join(app.finish(root), syncTree(dest))
 	}
 	return syncTree(dest)
 }

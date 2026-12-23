@@ -25,10 +25,11 @@ const usage = `usage: gdupdater COMMAND [options] [--json]
   prepare --config FILE --target NAME --channel NAME --build N --version LABEL
           --root FILE --input EXPORT --output NEW_DIR [--dry-run]
   package --input PREPARED --output NEW_DIR [--notes TEXT]
-  publish --repository DIR --keys DIR --input PACKAGES [--input PACKAGES ...]
+  publish --repository DIR [--keys DIR] --input PACKAGES [--input PACKAGES ...]
           [--minimum-build N] [--dry-run]
-  renew   --repository DIR --keys DIR [--dry-run]
-  verify  --repository DIR_OR_HTTPS_URL --root FILE`
+  renew   --repository DIR [--keys DIR] [--dry-run]
+  verify  --repository DIR_OR_HTTPS_URL --root FILE
+For publish and renew, --keys defaults to GDUPDATER_KEYS_DIR when set.`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -60,7 +61,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		f.StringVar(&repo, "repository", "", "repository directory or verification URL")
 	}
 	if writesRepository {
-		f.StringVar(&keys, "keys", "", "separate key directory")
+		var defaultKeys string
+		if command == "publish" || command == "renew" {
+			defaultKeys = os.Getenv("GDUPDATER_KEYS_DIR")
+		}
+		f.StringVar(&keys, "keys", defaultKeys, "separate key directory")
 	}
 	if command == "prepare" || command == "verify" {
 		f.StringVar(&opts.Root, "root", "", "trusted root")
@@ -158,6 +163,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return fail(1, err)
 			}
+			if r.Release.Target == model.MacOS && model.Target != model.MacOS {
+				result["macos_trust"] = "not_assessed_on_this_host"
+			}
 			records = append(records, r)
 		}
 		result["repository"], result["records"] = repo, records
@@ -165,6 +173,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = feed.Publish(repo, keys, records, minimum, opts.DryRun)
 	case "verify":
 		result["repository"] = repo
+		if model.Target != model.MacOS {
+			result["macos_trust"] = "not_assessed_on_this_host"
+		}
 		err = feed.Verify(context.Background(), repo, opts.Root)
 	case "renew":
 		result["repository"], result["dry_run"] = repo, opts.DryRun

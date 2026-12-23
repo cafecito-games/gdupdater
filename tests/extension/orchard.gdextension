@@ -7,3 +7,4 @@ compatibility_minimum="4.7"
 
 linux.x86_64="res://orchard_native.so"
 windows.x86_64="res://orchard_native.dll"
+macos.arm64="res://orchard_native.dylib"

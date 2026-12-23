@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -43,31 +44,26 @@ type project struct {
 	} `toml:"targets"`
 }
 
-func config(o Options) (string, model.Release, error) {
+func config(o Options) (project, model.Release, error) {
 	var p project
 	if err := checkFile(o.Config, 64<<10); err != nil {
-		return "", model.Release{}, err
+		return project{}, model.Release{}, err
 	}
 	data, err := os.ReadFile(o.Config)
 	if err != nil {
-		return "", model.Release{}, err
+		return project{}, model.Release{}, err
 	}
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
-		return "", model.Release{}, err
+		return project{}, model.Release{}, err
 	}
 	if !validPath(p.Name) || strings.Contains(p.Name, "/") || p.Name == "game" || strings.HasPrefix(p.Name, ".") {
-		return "", model.Release{}, errors.New("invalid public game name")
+		return project{}, model.Release{}, errors.New("invalid public game name")
 	}
 	if o.Target == model.Windows && (!windowsPath(p.Name) || !windowsPath(binaryName(p.Name, o.Target)) || !windowsPath(p.Targets[o.Target].Entrypoint)) {
-		return "", model.Release{}, errors.New("invalid Windows game or entry point name")
+		return project{}, model.Release{}, errors.New("invalid Windows game or entry point name")
 	}
-	if p.Icon != "" {
-		if !filepath.IsAbs(p.Icon) {
-			p.Icon = filepath.Join(filepath.Dir(o.Config), p.Icon)
-		}
-		if err := checkFile(p.Icon, 16<<20); err != nil {
-			return "", model.Release{}, err
-		}
+	if p.Icon != "" && !filepath.IsAbs(p.Icon) {
+		p.Icon = filepath.Join(filepath.Dir(o.Config), p.Icon)
 	}
 	release := model.Release{
 		Schema: 1, BootstrapProtocol: 1, GameID: p.GameID,
@@ -75,7 +71,13 @@ func config(o Options) (string, model.Release, error) {
 		Entrypoint: p.Targets[o.Target].Entrypoint, Feed: p.Channels[o.Channel].Feed,
 		Publisher: p.Targets[o.Target].Publisher,
 	}
-	return p.Name, release, release.Validate()
+	if o.Target == model.MacOS && release.Entrypoint == "" {
+		release.Entrypoint, err = macEntry(filepath.Join(o.Input, p.Name+".app"), release.GameID)
+		if err != nil {
+			return project{}, model.Release{}, err
+		}
+	}
+	return p, release, release.Validate()
 }
 
 func checkExport(dir string, release model.Release) error {
@@ -106,14 +108,21 @@ func checkExport(dir string, release model.Release) error {
 	if err != nil {
 		return err
 	}
-	var s struct{ Version, Target, Preset string }
-	if err := model.Read(filepath.Join(dir, stamp), &s); err != nil {
-		return fmt.Errorf("read direct export stamp: %w", err)
-	}
-	if s.Version != model.Version || s.Target != release.Target || s.Preset == "" {
-		return fmt.Errorf("expected a direct %s export with addon %s", release.Target, model.Version)
+	if err := checkStamp(dir, release.Target); err != nil {
+		return err
 	}
 	return executable(filepath.Join(dir, release.Entrypoint), release.Target, "")
+}
+
+func checkStamp(dir, target string) error {
+	var s struct{ Version, Target, Preset string }
+	if err := readJSON(filepath.Join(dir, stamp), &s); err != nil {
+		return fmt.Errorf("read direct export stamp: %w", err)
+	}
+	if s.Version != model.Version || s.Target != target || s.Preset == "" {
+		return fmt.Errorf("expected a direct %s export with addon %s", target, model.Version)
+	}
+	return nil
 }
 
 // Check only the publisher's installed tools. Files in a game, archive or
@@ -150,12 +159,19 @@ func companion(name, target string) (string, error) {
 // Prepare copies an opted-in export into a fresh first-install tree. It
 // leaves the original export unchanged and treats the PCK as an opaque file.
 func Prepare(o Options) (model.Release, error) {
-	name, release, err := config(o)
+	p, release, err := config(o)
 	if err != nil {
 		return release, err
 	}
 	if err := checkDestination(o.Input, o.Output); err != nil {
 		return release, err
+	}
+	if release.Target == model.MacOS {
+		return release, prepareMac(o, p.Name, release)
+	}
+	icon, err := loadIcon(p.Icon)
+	if err != nil {
+		return release, fmt.Errorf("invalid launcher icon: %w", err)
 	}
 	if err := checkExport(o.Input, release); err != nil {
 		return release, err
@@ -169,11 +185,17 @@ func Prepare(o Options) (model.Release, error) {
 		return release, err
 	}
 	helper, err := companion(agent, release.Target)
-	if err != nil || o.DryRun {
+	if err != nil {
 		return release, err
 	}
+	if o.DryRun {
+		if icon != nil && release.Target == model.Windows {
+			return release, writeWindowsLauncher(io.Discard, launcher, icon)
+		}
+		return release, nil
+	}
 	return release, stage(o.Output, func(tmp string) error {
-		dir := filepath.Join(tmp, name)
+		dir := filepath.Join(tmp, p.Name)
 		game := filepath.Join(dir, "game")
 		build := filepath.Join(game, "versions", strconv.Itoa(release.Build))
 		if err := os.MkdirAll(build, 0755); err != nil {
@@ -182,7 +204,7 @@ func Prepare(o Options) (model.Release, error) {
 		if err := os.Mkdir(filepath.Join(game, "state"), 0700); err != nil {
 			return err
 		}
-		if err := copyFile(launcher, filepath.Join(dir, binaryName(name, release.Target)), 0755); err != nil {
+		if err := installLauncher(launcher, dir, p.Name, release.Target, icon); err != nil {
 			return err
 		}
 		if err := copyFile(helper, filepath.Join(build, binaryName(agent, release.Target)), 0755); err != nil {
@@ -221,12 +243,18 @@ func copyFile(src, dest string, mode fs.FileMode) error {
 		return err
 	}
 	defer input.Close()
+	return createFile(dest, mode, func(w io.Writer) error {
+		_, err := io.Copy(w, input)
+		return err
+	})
+}
+
+func createFile(dest string, mode fs.FileMode, write func(io.Writer) error) error {
 	output, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(output, input)
-	return errors.Join(err, output.Close())
+	return errors.Join(write(output), output.Close())
 }
 
 // Check all existing output ancestors before creating anything. A symlink
@@ -257,6 +285,12 @@ func realParents(start string, src os.FileInfo) error {
 		}
 		if err != nil {
 			return err
+		}
+		// macOS supplies its temporary directories below /var or /tmp.
+		if runtime.GOOS == "darwin" && (dir == "/tmp" || dir == "/var") && reparse(info) {
+			if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved == "/private"+dir {
+				continue
+			}
 		}
 		if !info.IsDir() || reparse(info) || (src != nil && os.SameFile(info, src)) {
 			return errors.New("output must be outside the input, without symlink parents")

@@ -70,6 +70,12 @@ func executable(path, target, publisher string) error {
 	if err != nil {
 		return err
 	}
+	if target == model.MacOS {
+		if (runtime.GOOS != "windows" && info.Mode()&0100 == 0) || !macExecutable(f) {
+			return fmt.Errorf("expected arm64 Mach-O executable at %q", path)
+		}
+		return nil
+	}
 	if target == model.Windows {
 		if !strings.EqualFold(filepath.Ext(path), ".exe") || !windowsPath(filepath.Base(path)) || !guiPE(f) {
 			return fmt.Errorf("expected Windows x86-64 GUI executable at %q", path)
@@ -164,6 +170,16 @@ func CheckTree(dir string, expected model.Release) error {
 	}
 	if err := checkDir(dir); err != nil {
 		return err
+	}
+	if expected.Target == model.MacOS {
+		actual, err := checkMac(dir)
+		if err != nil {
+			return err
+		}
+		if actual != expected {
+			return errors.New("unexpected packaged app identity")
+		}
+		return nil
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {

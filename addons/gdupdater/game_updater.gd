@@ -58,9 +58,12 @@ var _deadline: int
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(false)
-	if OS.has_feature("editor") or not OS.has_feature("x86_64"):
+	if OS.has_feature("editor"):
 		return
-	if OS.get_name() not in ["Linux", "Windows"]:
+	if OS.get_name() == "macOS":
+		if not OS.has_feature("arm64"):
+			return
+	elif OS.get_name() not in ["Linux", "Windows"] or not OS.has_feature("x86_64"):
 		return
 	if not ProjectSettings.has_setting("gdupdater/enabled"):
 		return
@@ -73,6 +76,12 @@ func _detect_installation(executable: String) -> void:
 	var folder: String = executable.get_base_dir()
 	var suffix: String = ".exe" if OS.get_name() == "Windows" else ""
 	_agent = folder.path_join("gdupdater-agent" + suffix)
+	var target: String = OS.get_name().to_lower() + "-x86_64"
+	if OS.get_name() == "macOS":
+		var contents: String = folder.get_base_dir()
+		_agent = contents.path_join("Helpers/gdupdater-agent")
+		folder = contents.path_join("Resources/gdupdater")
+		target = "macos-arm64"
 	var record: String = folder.path_join("release.json")
 	if not FileAccess.file_exists(record) or not FileAccess.file_exists(_agent):
 		return
@@ -89,7 +98,7 @@ func _detect_installation(executable: String) -> void:
 	if (
 			_identity.get("schema") == 1
 			and _identity.get("bootstrap_protocol") == 1
-			and _identity.get("target") == OS.get_name().to_lower() + "-x86_64"
+			and _identity.get("target") == target
 			and _identity.get("entrypoint") == executable.get_file()
 			and _identity.get("game_id") is String
 			and _identity.get("channel") is String

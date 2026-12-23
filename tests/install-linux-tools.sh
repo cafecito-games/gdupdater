@@ -26,3 +26,7 @@ unzip -qj Godot_v4.7.2-stable_export_templates.tpz templates/linux_release.x86_6
 tar -xzf gdkit_0.17.0_Linux_x86_64.tar.gz gdkit
 ./godot --version
 ./gdkit version
+fetch gpm_0.6.0_linux_amd64.tar.gz https://github.com/cafecito-games/godot-package-manager/releases/download/v0.6.0 \
+  7de5f1f721312a697ede46b4ff8454d0759261b6fe2f6a8b66cba3c1a809a5ad sha256sum
+tar -xzf gpm_0.6.0_linux_amd64.tar.gz gpm
+./gpm --version

@@ -1,5 +1,6 @@
 game_id = "org.example.orchard"
 name = "Orchard"
+icon = "examples/game/icon.png"
 
 [channels.stable]
 feed = "https://downloads.example.org/orchard/stable/"

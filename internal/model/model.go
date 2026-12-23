@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"syscall"
 	"unicode"
@@ -31,8 +30,8 @@ const (
 	Linux = "linux-x86_64"
 	// Windows identifies the x86-64 Windows distribution format.
 	Windows = "windows-x86_64"
-	// Target names the host runtime corresponding to this binary.
-	Target = runtime.GOOS + "-x86_64"
+	// MacOS identifies the Apple Silicon application bundle format.
+	MacOS = "macos-arm64"
 )
 
 // Release identifies a prepared build. Feed is the pinned repository base URL.
@@ -78,12 +77,13 @@ type Record struct {
 var (
 	gameID    = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$`)
 	channel   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+	teamID    = regexp.MustCompile(`^[A-Z0-9]{10}$`)
 	publisher = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // Validate rejects an invalid selector without using any values as paths.
 func (s Selector) Validate() error {
-	if s.Schema != 1 || (s.Target != Linux && s.Target != Windows) || s.Build < 1 || s.Build > 2147483647 ||
+	if s.Schema != 1 || (s.Target != Linux && s.Target != Windows && s.Target != MacOS) || s.Build < 1 || s.Build > 2147483647 ||
 		len(s.GameID) > 253 || !gameID.MatchString(s.GameID) || !channel.MatchString(s.Channel) {
 		return errors.New("unsupported installation identity or build")
 	}
@@ -98,7 +98,11 @@ func (r Release) Validate() error {
 	if r.Schema != 1 || r.BootstrapProtocol != 1 {
 		return errors.New("unsupported schema or bootstrap protocol")
 	}
-	if r.Publisher != "" && (r.Target != Windows || !publisher.MatchString(r.Publisher)) {
+	if r.Target == MacOS {
+		if !teamID.MatchString(r.Publisher) {
+			return errors.New("macOS requires a Developer ID team identifier")
+		}
+	} else if r.Publisher != "" && (r.Target != Windows || !publisher.MatchString(r.Publisher)) {
 		return errors.New("invalid Windows publisher")
 	}
 	if strings.TrimSpace(r.Version) == "" || len(r.Version) > 256 || strings.IndexFunc(r.Version, unicode.IsControl) >= 0 {
@@ -122,7 +126,7 @@ func (r Release) SameInstall(other Release) bool {
 
 // Package returns the logical TUF target for this validated release.
 func (r Release) Package() string {
-	if r.Target == Windows {
+	if r.Target == Windows || r.Target == MacOS {
 		return fmt.Sprintf("builds/%s/%d/payload.zip", r.Target, r.Build)
 	}
 	return fmt.Sprintf("builds/%s/%d/payload.tar.gz", r.Target, r.Build)

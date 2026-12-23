@@ -1,17 +1,17 @@
-# Publishing a Linux game
+# Publishing a Linux or Windows game
 
 Use a fresh working directory outside the repository for publisher inputs.
 The examples use the local CLI from `task build`. It expects the matching
 `gdupdater-boot` and `gdupdater-agent` beside it for prepare. Package, publish,
 renew and verify can run on a machine with just the matching CLI and their
-inputs. No command deploys files or reads a game PCK.
+inputs. No command deploys files or inspects the contents of a game PCK.
 
 ## Disposable starter
 
 From the repository root, use the toolchain in the [README](../README.md).
 For a real feed, first make a separate copy of orchard.toml and set its feed
 to your final HTTPS base ending in a slash. The placeholder here is suitable
-for local package validation. The [automated example](../tests/linux_test.go)
+for local package validation. The [automated example](../tests/orchard_test.go)
 adds its own isolated HTTPS server and renders all three builds.
 
 ```sh
@@ -40,10 +40,84 @@ done
 ```
 
 Remove the disposable directory after inspection. Never distribute the
-private directory. Use `initial.tar.gz` for a first installation. Supply its
-SHA-256 from `record.json` through an independently authenticated channel.
+private directory. Use `initial.tar.gz` on Linux or `initial.zip` on Windows
+for a first installation. Supply its SHA-256 from `record.json` through an
+independently authenticated channel.
 Players must verify the first download before extraction. The root inside
 that download anchors subsequent verification.
+
+## Windows exports
+
+Use the same signing repository and channel when publishing both targets.
+Change the export preset to `Windows`, the export filename to `orchard.exe`,
+and the CLI target to `windows-x86_64`. From a Windows PowerShell session,
+after a normal Godot export, prepare a new build with the matching tools.
+
+```powershell
+$cli = ".\out\bin\gdupdater.exe"
+& $cli prepare --config orchard.toml --target windows-x86_64 --channel stable `
+  --root .\private\root.json --version 0.6.0 --build 42 `
+  --input .\export-42 --output .\prepared-42
+```
+
+For Authenticode, sign the prepared copies of `Orchard\Orchard.exe`,
+`Orchard\game\versions\42\orchard.exe` and the adjacent `gdupdater-agent.exe`
+before packaging. The packager and extractor preserve the EXE bytes. Keep
+the EXE, external PCK when present, and DLLs together. All three EXEs must
+be x86-64 GUI applications. The outer launcher remains stable across updates.
+
+```powershell
+& $cli package --input .\prepared-42 --output .\packages-42
+& $cli publish --repository .\repository --keys .\private `
+  --input .\packages-42 --minimum-build 40 --dry-run
+& $cli publish --repository .\repository --keys .\private `
+  --input .\packages-42 --minimum-build 40
+& $cli verify --repository .\repository --root .\private\root.json
+```
+
+To require publisher continuity, add `publisher` to the Windows target in
+the TOML before preparing the first release. Set it to the 64 lowercase
+hexadecimal digits of the SHA-256 digest of the leaf signing certificate
+in DER format. For example, hash a DER certificate with
+`(Get-FileHash .\publisher.cer -Algorithm SHA256).Hash.ToLowerInvariant()`.
+An ordinary certificate renewal changes the digest and requires a new
+installer for pinned clients. Omit the setting to use TUF without a publisher
+pin. Pinning requires Windows for package, publish and verify operations
+that inspect the pinned target. The helper checks the Windows trust decision
+and compares the actual signer certificate before activation. Revocation
+checks may require access to the certificate authority.
+
+Windows packages use NFC UTF-8 names. Avoid device names such as `NUL`
+and `COM1`, alternate streams, short-name aliases, trailing spaces or dots,
+and paths distinguished only by case. Junctions, links and other reparse
+points are unsupported. Keep the generated ZIPs intact, including the
+directory entries and the empty initial `game/state/` directory.
+
+## Preparing for a different platform
+
+Use the CLI for the publishing machine. For a native prepare, place the
+matching launcher and helper beside the CLI. For a cross-export, keep a
+target directory next to the host directory. A Linux publisher preparing
+for Windows uses this layout.
+
+```text
+bin/
+  linux-x86_64/
+    gdupdater
+  windows-x86_64/
+    gdupdater-boot.exe
+    gdupdater-agent.exe
+    runtime.json
+```
+
+Use a complete toolset from one trusted release. The target's `runtime.json`
+contains its CLI-compatible `version` and `target`, for example
+`{"version":"0.1.0-dev","target":"windows-x86_64"}`. The CLI checks this
+stamp and the executable headers without running foreign binaries. The stamp
+is a compatibility check. Authenticate the entire toolset separately.
+When creating a Linux archive on Windows, the packager restores executable
+bits for the launcher, helper and game. Package on Linux when additional
+files require custom executable permissions.
 
 ## Command reference
 
@@ -52,12 +126,19 @@ success or stderr on failure. Exit codes are 0 for success, 1 for operation
 failure and 2 for usage errors. Failure objects include command, code and
 message. Run `gdupdater --help` for the complete flags.
 
+For `publish` and `renew`, use `--keys DIR` or set the environment variable
+`GDUPDATER_KEYS_DIR` to the signing directory before starting the CLI or
+the Godot editor. An explicit flag takes precedence. Use an absolute path
+so editor and CI invocations resolve the same directory. Keep private key
+contents out of the environment, project settings, game and repository.
+`init` always requires an explicit `--keys DIR`.
+
 | Command | Contract |
 | --- | --- |
 | version | Report the CLI version, host and runtime platform. |
 | init | Create an empty TUF repository and **disposable** Ed25519 keys in separate, empty directories. |
 | prepare | Validate TOML, release inputs, export stamp, executables and root. Copy the export into a new destination. Use --dry-run to validate without writing. |
-| package | Inspect the prepared tree, then create initial.tar.gz, payload.tar.gz and record.json with lengths and SHA-256. Optional --notes is plain text up to 8 KiB. |
+| package | Inspect the prepared tree and create initial.tar.gz and payload.tar.gz for Linux or initial.zip and payload.zip for Windows. Write record.json with lengths and SHA-256 alongside the archives. Optional --notes is plain text up to 8 KiB. |
 | publish | Check the current signatures, package identity and both artifact digests under a writer lock. Repeat --input for distinct targets. --dry-run checks signers without committing. --minimum-build defaults to 0. |
 | renew | Re-sign online roles without a new game build. Accepts --dry-run. |
 | verify | Use a fresh client, supplied root and either a local repository or an HTTPS base. Verify the current target bytes and extracted identities without launching code. |

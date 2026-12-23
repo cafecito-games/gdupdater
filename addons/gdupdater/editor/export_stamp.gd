@@ -14,9 +14,19 @@ func _get_name() -> String:
 
 func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _flags: int) -> void:
 	var preset: EditorExportPreset = get_export_preset()
-	if preset == null or not features.has("x86_64"):
+	if preset == null:
 		return
-	if not features.has("linux") and not features.has("windows"):
+	var target: String = ""
+	if (
+			features.has("macos")
+			and str(preset.get("binary_format/architecture")) in ["universal", "arm64"]
+	):
+		target = "macos-arm64"
+	elif features.has("x86_64") and features.has("windows"):
+		target = "windows-x86_64"
+	elif features.has("x86_64") and features.has("linux"):
+		target = "linux-x86_64"
+	else:
 		return
 	if not preset.get_custom_features().split(",").has("gdupdater_direct"):
 		return
@@ -27,7 +37,7 @@ func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _
 	var stamp: Dictionary[String, String] = {
 		"version": str(config.get_value("plugin", "version")),
 		"preset": preset.get_preset_name(),
-		"target": "windows-x86_64" if features.has("windows") else "linux-x86_64",
+		"target": target,
 	}
 	var file: FileAccess = FileAccess.open(
 			path.get_base_dir().path_join("gdupdater-export.json"),

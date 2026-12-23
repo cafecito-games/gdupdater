@@ -104,7 +104,7 @@ func TestWindowsArchiveSafety(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := unpackZIP(t.Context(), testZIP(t, entries...), out); err == nil {
+			if err := unpackZIP(t.Context(), testZIP(t, entries...), out, false); err == nil {
 				t.Fatal("accepted invalid zip")
 			}
 		})
@@ -112,7 +112,7 @@ func TestWindowsArchiveSafety(t *testing.T) {
 	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "untouched" {
 		t.Fatal("changed outside file")
 	}
-	if err := unpackZIP(t.Context(), testZIP(t, dir, file, zip.FileHeader{Name: "Assets/猫.txt"}), t.TempDir()); err != nil {
+	if err := unpackZIP(t.Context(), testZIP(t, dir, file, zip.FileHeader{Name: "Assets/猫.txt"}), t.TempDir(), false); err != nil {
 		t.Fatal(err)
 	}
 }

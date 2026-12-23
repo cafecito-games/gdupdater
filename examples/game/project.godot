@@ -4,6 +4,7 @@ config_version=5
 [application]
 
 config/name="Orchard"
+config/icon="res://icon.png"
 run/main_scene="res://orchard.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 run/max_fps=60
@@ -48,3 +49,4 @@ renderer/rendering_method="gl_compatibility"
 gl_compatibility/driver.windows="opengl3_angle"
 gl_compatibility/fallback_to_native.windows=false
 environment/defaults/default_clear_color=Color(0.0706, 0.141, 0.11, 1)
+textures/vram_compression/import_etc2_astc=true

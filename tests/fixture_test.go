@@ -139,6 +139,7 @@ func setup(t *testing.T) *fixture {
 	f.copy("extension/orchard.gdextension", filepath.Join(f.project, "orchard.gdextension"))
 	f.native(41)
 	f.run(f.godot, "--headless", "--path", f.project, "--import")
+	f.copy("../examples/game/icon.png", f.path("examples/game/icon.png"))
 	sample, err := os.ReadFile("../orchard.toml")
 	must(t, err)
 	f.write(f.path("orchard.toml"), strings.Replace(string(sample), "https://downloads.example.org/orchard/stable/", f.URL+"/", 1))

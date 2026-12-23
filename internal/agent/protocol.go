@@ -71,6 +71,9 @@ func (s *session) hello(q request) (message, error) {
 }
 
 func (s *session) handle(ctx context.Context, op string, send func(message)) (message, error) {
+	if s.tx.Phase == "trial" && op != "confirm_startup" {
+		return nil, invalidState
+	}
 	switch op {
 	case "confirm_startup":
 		return event("confirmed"), s.confirm(ctx)

@@ -10,7 +10,7 @@ import (
 )
 
 func TestIdentity(t *testing.T) {
-	r := Release{Schema: 1, GameID: "org.example.sample", Channel: "stable", Target: Target, Build: 1, Version: "v", Feed: "https://example.org/", Entrypoint: "game", BootstrapProtocol: 1}
+	r := Release{Schema: 1, GameID: "org.example.sample", Channel: "stable", Target: Linux, Build: 1, Version: "v", Feed: "https://example.org/", Entrypoint: "game", BootstrapProtocol: 1}
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +45,23 @@ func TestReadBuildRejectsNonIntegers(t *testing.T) {
 		}
 		if Read(path, new(Release)) == nil {
 			t.Errorf("accepted %s", value)
+		}
+	}
+}
+
+func TestMacIdentity(t *testing.T) {
+	r := Release{Schema: 1, GameID: "org.example.orchard", Channel: "stable", Target: MacOS, Build: 1, Version: "0.1", Feed: "https://example.org/", Entrypoint: "Orchard", Publisher: "ABCDEFGHI1", BootstrapProtocol: 1}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if r.Package() != "builds/macos-arm64/1/payload.zip" {
+		t.Fatal(r.Package())
+	}
+	for _, team := range []string{"", "123", "123456789a", "ABCDEFGHIJ1"} {
+		other := r
+		other.Publisher = team
+		if other.Validate() == nil || other.SameInstall(r) {
+			t.Fatalf("accepted %q", team)
 		}
 	}
 }

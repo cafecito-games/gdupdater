@@ -59,6 +59,19 @@ func TestCommandDiagnostics(t *testing.T) {
 	cli(t, 1, "package", "--input", filepath.Join(t.TempDir(), "missing"), "--output", "packages")
 }
 
+func TestSigningDirectory(t *testing.T) {
+	base := t.TempDir()
+	keys, repo := filepath.Join(base, "private keys"), filepath.Join(base, "repo")
+	t.Setenv("GDUPDATER_KEYS_DIR", keys)
+	cli(t, 2, "init", "--repository", repo)
+	cli(t, 0, "init", "--repository", repo, "--keys", keys)
+	cli(t, 0, "renew", "--repository", repo, "--dry-run")
+	cli(t, 1, "renew", "--repository", repo, "--keys", filepath.Join(base, "missing"), "--dry-run")
+	t.Setenv("GDUPDATER_KEYS_DIR", "")
+	cli(t, 2, "renew", "--repository", repo)
+	cli(t, 2, "publish", "--repository", repo, "--input", base)
+}
+
 func read(t *testing.T, file string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(file)
@@ -116,11 +129,16 @@ func TestStandaloneRelease(t *testing.T) {
 	initial := read(t, stamp)
 	publish := []string{"publish", "--repository", repo, "--keys", keys, "--input", output}
 	cli(t, 0, append(publish, "--dry-run")...)
+	t.Setenv("GDUPDATER_KEYS_DIR", keys)
+	cli(t, 0, "publish", "--repository", repo, "--input", output, "--dry-run")
 	if !bytes.Equal(initial, read(t, stamp)) {
 		t.Fatal("preview changed timestamp")
 	}
 	cli(t, 0, publish...)
-	cli(t, 0, "verify", "--repository", repo, "--root", root)
+	verification := cli(t, 0, "verify", "--repository", repo, "--root", root)
+	if verification["macos_trust"] != "not_assessed_on_this_host" {
+		t.Fatal("missing cross-host verification scope")
+	}
 	published := read(t, stamp)
 	cli(t, 0, "renew", "--repository", repo, "--keys", keys)
 	if bytes.Equal(published, read(t, stamp)) {
