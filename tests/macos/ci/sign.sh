@@ -35,7 +35,7 @@ echo "Importing the test signing identity"
 /usr/bin/security create-keychain -p "$nonce" "$keychain"
 /usr/bin/security set-keychain-settings -lut 3600 "$keychain"
 /usr/bin/security unlock-keychain -p "$nonce" "$keychain"
-"$RUNNER_TEMP/import-identity" "$private" "$keychain"
+/bin/bash tests/macos/ci/import.sh "$private" "$keychain"
 rm "$private/identity.base64" "$private/password"
 /usr/bin/security set-key-partition-list -S apple-tool:,apple: -s -k "$nonce" "$keychain" >/dev/null
 unset nonce

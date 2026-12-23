@@ -67,6 +67,11 @@ tasks:
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w" -o out/fixture-tools/ ./cmd/gdupdater
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w -H=windowsgui" -o out/fixture-tools/ ./cmd/gdupdater-agent ./cmd/gdupdater-boot
       - go test -v -count=1 -tags=e2e -timeout=12m ./tests
+  test:identity:macos:
+    desc: Check the signing importer with a disposable local identity
+    platforms: [darwin/arm64]
+    cmds:
+      - bash tests/macos/ci/test-import.sh
   test:trial:macos:
     desc: Validate two downloaded Developer ID probes and exchange them on APFS
     platforms: [darwin/arm64]

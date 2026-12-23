@@ -42,7 +42,7 @@ jobs:
           bash tests/macos/ci/install.sh
       - name: Export and validate unsigned fixtures
         run: |
-          /usr/bin/xcrun swiftc -o "$RUNNER_TEMP/import-identity" tests/macos/ci/import.swift
+          task test:identity:macos
           task prepare:e2e:macos
           sh tests/macos/export.sh "$GDUPDATER_MAC_FIXTURES"
       - name: Fetch named signing material through GitHub OIDC

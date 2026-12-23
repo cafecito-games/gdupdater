@@ -52,8 +52,16 @@ checkbox and inspect the commit before approving the environment. The job
 prepares two exchange probes and three update builds, then uses Bóveda's
 pinned action with five individual reads. The action writes private inputs
 under the runner's temporary directory. No token or secret goes into the
-job environment. The importer opens a disposable file keychain explicitly
-so it never imports a certificate into the login keychain.
+job environment. The importer uses the macOS system OpenSSL command to read
+the passphrase file and send the unwrapped identity directly through a pipe
+to `security import`. The destination is a disposable file keychain. The key
+is marked non-extractable and the importer grants access to `/usr/bin/codesign`.
+The Developer ID passphrase stays out of the command line.
+
+Run `task test:identity:macos` on Apple Silicon to exercise the importer
+with a temporary self-signed identity. The test checks password rejection,
+successful import and identity discovery without asking for any Bóveda
+inputs or changing system trust. Both Mac workflows run it before export.
 
 The script signs the extension and helper first, seals the apps and submits
 one archive of five test apps to Apple. It waits for acceptance, staples
