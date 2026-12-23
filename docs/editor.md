@@ -43,7 +43,7 @@ game identity, feed and output path. Choose **Prepare** to revalidate
 and write the prepared copy with the native runtime. Before **Package**,
 complete any Windows signing or macOS signing, notarization and stapling
 on that copy. Follow the [platform instructions](publishing.md), including
-the macOS preview limitations. Review the initial archive, update payload
+the macOS signing requirements. Review the initial archive, update payload
 and `record.json`. You can hand the package directory to CI at this point.
 
 ## Publish and verify

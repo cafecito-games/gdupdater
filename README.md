@@ -1,38 +1,109 @@
-<p align="center">
-  <a href="docs/assets/patchy.svg"><img src="docs/assets/patchy.svg" width="192" height="192" alt="Patchy, GDUpdater’s robotic flying squirrel mascot, gliding with a game controller"></a>
-</p>
+<div align="center">
 
-<h1 align="center">GDUpdater</h1>
+<a href="docs/assets/patchy.svg"><img src="docs/assets/patchy.svg" width="216" height="216" alt="Patchy, GDUpdater’s robotic flying squirrel mascot"></a>
 
-GDUpdater lets a directly distributed Godot game check a signed HTTPS feed,
-download a complete build and restart at a safe point chosen by the game.
-The player starts the same executable after every update. An unsuccessful
-trial leaves the previous game selected.
+# GDUpdater
 
-**Development preview for Godot 4.7.2.** The publisher signs releases
-with The Update Framework (TUF). The player needs neither Go nor the
-Godot editor. Keep production signing credentials away from the fixtures.
+**Signed, in-game updates for Godot desktop games.**
 
-| Target | Format | Verified behavior |
+[![Linux](https://github.com/cafecito-games/gdupdater/actions/workflows/linux.yml/badge.svg)](https://github.com/cafecito-games/gdupdater/actions/workflows/linux.yml)
+[![Windows](https://github.com/cafecito-games/gdupdater/actions/workflows/windows.yml/badge.svg)](https://github.com/cafecito-games/gdupdater/actions/workflows/windows.yml)
+[![Apple Silicon](https://github.com/cafecito-games/gdupdater/actions/workflows/macos.yml/badge.svg)](https://github.com/cafecito-games/gdupdater/actions/workflows/macos.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+[Install](docs/install.md) · [Editor setup](docs/editor.md) · [Runtime API](docs/runtime.md) · [Publishing](docs/publishing.md) · [Releases](https://github.com/cafecito-games/gdupdater/releases)
+
+</div>
+
+Players download your game once. After that, they can download a new build
+while they play and choose **Restart to update** at a safe point. If the new
+build exits before it confirms startup, GDUpdater restores the last working
+build and suppresses the failed update.
+
+You own the UI and host the files on a [static HTTPS server](docs/hosting.md).
+GDUpdater verifies signed metadata with The Update Framework (TUF) and
+replaces the complete export, including the engine, PCK, native libraries
+and updater helper. It leaves saves and downloaded content in place.
+Players can launch offline and need neither Go nor the Godot editor.
+
+## Install
+
+From your game directory, use [GPM](https://github.com/cafecito-games/godot-package-manager)
+0.6.0 or newer. Replace `<tag>` with a published
+[release tag](https://github.com/cafecito-games/gdupdater/releases), including its `v`.
+
+```sh
+gpm init  # Only for projects without addons.toml
+gpm add --name gdupdater --source github-release \
+  --repo cafecito-games/gdupdater --version '<tag>'
+```
+
+GPM installs the shared scripts, the tools for your development machine
+and the runtimes for your [export targets](docs/install.md#gpm-installation).
+For a manual install, extract `gdupdater-<version>-manual.zip` beside
+`project.godot`. [Builds from source](docs/install.md#build-from-source)
+and verified CI downloads are also available.
+
+## Add updates to a game
+
+1. Enable **GDUpdater** in **Project → Project Settings → Plugins**.
+2. Open **Project → Tools → GDUpdater**, register the `GameUpdater`
+   autoload and select the presets you distribute directly. Keep store
+   and package manager builds disabled. Review the changes and reopen
+   the editor after applying them.
+3. Confirm startup after your first usable screen renders. Connect the
+   update signals to your menu. This example checks once after the local
+   startup handshake.
+
+```gdscript
+extends Control
+## Startup screen for a prepared direct-download build.
+
+
+func _ready() -> void:
+    if not GameUpdater.is_enabled():
+        return
+    GameUpdater.update_available.connect(_offer_update)
+    GameUpdater.startup_confirmed.connect(GameUpdater.check_for_updates, CONNECT_ONE_SHOT)
+    await RenderingServer.frame_post_draw
+    GameUpdater.confirm_startup()
+
+
+func _offer_update(release: GDUpdateRelease) -> void:
+    print("Build %d is available" % release.build)
+```
+
+Call `GameUpdater.download()` when the player accepts. After `update_ready`,
+recheck that it is safe to restart, save progress and call
+`GameUpdater.install_and_restart()`. Quit only after `handoff_ready`.
+[Orchard](examples/game/orchard.gd) shows the complete button flow,
+including progress, cancellation and recovery.
+
+## Ship a build
+
+Use the [editor panel](docs/editor.md) or [bundled CLI](docs/publishing.md)
+to prepare the game, apply platform signatures, package it and publish a
+signed feed. Give each build a higher integer even if the display version
+stays the same. Distribute the initial archive to new players and
+[deploy the feed](docs/hosting.md) for existing installations.
+
+| Tested target | Initial download | Player entry point |
 | --- | --- | --- |
-| Linux x86-64 | Folder in a tar.gz | Signed update, offline reopen and rollback with embedded and external PCKs |
-| Windows x86-64 | Folder in a ZIP | Signed GUI update, native DLL replacement and rollback from a Unicode path |
-| macOS arm64 | Application bundle in a ZIP | Developer ID, notarization, Gatekeeper launch, in-game update, automatic rollback and offline restore on APFS |
+| Linux x86-64 | `.tar.gz` | Game executable in the extracted folder |
+| Windows x86-64 | `.zip` | Game-named GUI launcher in the extracted folder |
+| macOS Apple Silicon | `.zip` | Developer ID signed and notarized `.app` on writable APFS |
 
-On macOS, drag the extracted app in Finder to a writable folder such as
-`~/Applications` before the first launch. If macOS launched the app from a
-read-only location, quit the game, move it in Finder and reopen it.
+On macOS, drag the app itself in Finder to a writable folder such as
+`~/Applications` before launch. macOS can run a downloaded app from a
+read-only location. See [platform test results](docs/validation.md) and
+[offline recovery](docs/recovery.md) for installation limits.
 
-[Install with GPM or manually](docs/install.md) · [Configure the editor](docs/editor.md) ·
-[Integrate the runtime](docs/runtime.md) · [Publish](docs/publishing.md) ·
-[Host a feed](docs/hosting.md) · [Recover offline](docs/recovery.md)
+## Try the exported game
 
-## Run the Linux demonstration
-
-Use Linux x86-64 with Go 1.26, Task 3, stock Godot 4.7.2 and its matching
-Linux release template, Cafecito Games gdkit 0.17, GCC, Xvfb, xauth, Mesa and tar.
-The optional installer below uses curl and unzip and puts pinned tools in a
-new local directory. It leaves other Godot installations alone.
+The [Orchard sample](examples/game) runs an entire update and rollback on
+Linux x86-64 with stock Godot 4.7.2, a local HTTPS feed and disposable
+signing keys. With Go 1.26, GCC, Xvfb, xauth, Mesa, curl, tar and unzip
+installed, run the following from a fresh checkout.
 
 ```sh
 mkdir -p out
@@ -40,38 +111,16 @@ sh tests/install-linux-tools.sh "$PWD/out/tools"
 export PATH="$PWD/out/tools:$PATH"
 export GODOT="$PWD/out/tools/godot"
 export XDG_DATA_HOME="$PWD/out/tools/data"
-
-task check
 task test:e2e:linux
 ```
 
-The second command runs the exported game under Xvfb, using local HTTPS,
-per-run TUF keys, isolated player data and a moved installation. Expect
-**41 → 42 → 42 → 43 → 42**. The middle 42 is an offline reopen. The test
-also rejects a different root, corrupted download and changed staged archive,
-cancels an active transfer, and verifies the original save and launcher.
-On failure, inspect the test output and `out/e2e-linux-failure.log`.
+Expect **41 → 42 → 42 offline → 43 → 42**. Build 41 shows an apple,
+42 shows a pear, and the test driver makes 43 exit before confirmation.
+The game returns to 42 with the original save and launcher intact.
 
-## Work on the project
+Run `task --list` for development commands, `task check` for the Go and
+typed GDScript checks, and `task test:editor` for editor and CLI parity.
+Maintainers can [release GDUpdater and its GPM slices](docs/releases.md)
+from GitHub Actions.
 
-- `task build` puts the CLI, supervisor and offline launcher in `out/bin`.
-- `task test`, `task race` and `task vet` check the Go code.
-- `task godot` checks strict GDScript, licensing, runtime and export behavior.
-- `task format` runs gofmt and gdkit's managed header and formatting commands.
-- `task test:editor` compares a real editor release to the headless CLI.
-- `task dist` builds all desktop tools, checksums, the manual archive and
-  GPM 0.6.0 slices on Linux. `task test:dist` installs them and runs Beacon,
-  a separate game that uses a required update on a preview channel.
-- `out/bin/gdupdater --help` lists publisher commands. Use `--json` for automation.
-
-**[Orchard](examples/game)** is the tiny Godot game that exercises the
-[addon](addons/gdupdater). It shows an apple in build 41 and a pear in
-build 42, even though the version label stays the same. Only the test
-exports contain the driver that makes build 43 exit before confirmation.
-The updater treats the export's PCK and libraries as opaque files.
-The [example configuration](orchard.toml) uses a placeholder HTTPS feed.
-
-See [native test evidence and limitations](docs/validation.md) and
-[private security reporting](SECURITY.md).
-
-Licensed under the [MIT License](LICENSE) by Cafecito Games LLC.
+[MIT License](LICENSE) · Cafecito Games LLC · [Report a security issue](SECURITY.md)

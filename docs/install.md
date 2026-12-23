@@ -1,83 +1,112 @@
 # Install GDUpdater
 
-Use one version for the addon scripts, the publishing CLI and every target
-runtime. This is a development preview. Test in a disposable project before
-integrating a production game. The source checkout omits compiled tools.
+Use a single release for the Godot addon, editor CLI and target runtimes.
+Choose a tag on [GitHub Releases](https://github.com/cafecito-games/gdupdater/releases)
+that has a `gpm-index.toml` and a manual ZIP. If you are testing an
+unreleased commit, [download its CI build or build it locally](#build-from-source).
+The GitHub source archive omits compiled tools.
 
-## Build the preview
+## GPM installation
 
-On Linux x86-64 install Go 1.26, Task 3 and Cafecito Games GPM 0.6.0.
-The [development toolchain](../README.md) includes GPM and the stock engine.
-Run these commands in a fresh checkout.
+Use [GPM](https://github.com/cafecito-games/godot-package-manager) 0.6.0 or
+newer. From the directory containing `project.godot`, run `gpm init` if
+you have no `addons.toml`. Replace `<tag>` with the exact published tag,
+including the leading `v`.
+
+```sh
+gpm add --name gdupdater --source github-release \
+  --repo cafecito-games/gdupdater --version '<tag>'
+```
+
+GPM discovers `gpm-index.toml` on the release. It installs the core scripts
+and the tools for your host automatically. It also installs runtimes for
+the platforms in your project manifest. For example, a Linux developer
+exporting for Windows needs both the Linux and Windows slices.
+
+To specify GDUpdater’s targets independently of the rest of the project,
+use this entry in `addons.toml`. Replace `<tag>`, remove any unneeded
+platforms and run `gpm install`.
+
+```toml
+[addons.gdupdater]
+source = "github-release"
+repo = "cafecito-games/gdupdater"
+version = "<tag>"
+platforms = ["linux.x86_64", "windows.x86_64", "macos.arm64"]
+```
+
+Commit `addons.toml` and `addons.lock`. Keep `.gpm-state.toml` local. Run
+`gpm install` in CI. When changing pins, run `gpm update gdupdater` and
+review the lockfile.
+
+| Machine | GPM slice | Directory under `addons/gdupdater/bin/` |
+| --- | --- | --- |
+| Linux x86-64 | `linux.x86_64` | `linux-x86_64/` |
+| Windows x86-64 | `windows.x86_64` | `windows-x86_64/` |
+| Apple Silicon | `macos.arm64` | `macos-arm64/` |
+
+## Manual installation
+
+Download `gdupdater-<version>-manual.zip` from the same release as
+`SHA256SUMS`. Filenames omit the leading `v`. [Verify the download](#verify-downloads)
+and extract the archive beside `project.godot`. It contains the addon
+and all three platform directories. Preserve Unix execute permissions
+and replace older installs as a unit.
+
+Run `./addons/gdupdater/gdupdater version --json` on Linux or macOS, or
+`addons\gdupdater\gdupdater.cmd version --json` on Windows. Check that the
+reported host and version match the distribution.
+
+[Enable the plugin](editor.md) or use [headless publishing](publishing.md).
+Keep the wrappers and `bin/` out of player exports. The prepare step adds
+the matching runtime to each game.
+
+## Verify downloads
+
+Use GitHub CLI to verify the provenance of the checksum manifest. Check
+the source commit against the tag you selected. From a directory containing
+the manifest and the manual ZIP, run the following on Linux.
+
+```sh
+gh attestation verify SHA256SUMS --repo cafecito-games/gdupdater
+grep -- '-manual.zip$' SHA256SUMS | sha256sum --check --strict
+```
+
+With all nine assets present, use `sha256sum --check --strict SHA256SUMS`.
+On macOS use `shasum -a 256 -c` in place of `sha256sum --check --strict`.
+Build provenance covers GDUpdater’s tools. Game publishers authenticate
+their initial game downloads and control their own TUF repositories.
+
+## Build from source
+
+For a prebuilt development snapshot, open a passing
+[Linux main run](https://github.com/cafecito-games/gdupdater/actions/workflows/linux.yml)
+and download `gdupdater-<commit>`. Extract it and verify the manifest
+against that commit. Choose a normal main push for an attested snapshot.
+
+For a local build, use Linux x86-64 with Go 1.26, Task 3 and GPM 0.6.0.
+The [README](../README.md#try-the-exported-game) includes a pinned tool
+installer and the Godot setup for the distribution tests.
 
 ```sh
 task dist
 task test:dist
 cd dist/0.1.0-dev
-sha256sum -c SHA256SUMS
-```
-
-The output directory must be absent before the build. Move an earlier build
-aside before rebuilding. GPM reads a temporary copy of the addon with
-matching binaries. The manual archive contains all supported tool layouts.
-Each standalone CLI has the same bytes as the matching bundled copy.
-Standalone Linux and Mac downloads may need `chmod +x` after verification.
-
-The main branch workflow also produces a preview artifact named
-`gdupdater-<commit>`. Choose a passing commit and verify the provenance
-of its manifest independently before checking the files it lists.
-
-```sh
-gh attestation verify SHA256SUMS --repo cafecito-games/gdupdater
 sha256sum --check --strict SHA256SUMS
 ```
 
-Confirm the attested workflow and commit match the build you selected.
-A checksum file from an untrusted download site cannot authenticate itself.
-Build provenance applies to GDUpdater's tools. The game publisher separately
-authenticates the first download and controls its own TUF repository.
+Move an earlier build aside before rebuilding. Standalone Linux and Mac
+executables may need `chmod +x` after verification.
 
-## Manual installation
+## Mirror a release
 
-Extract `gdupdater-0.1.0-dev-manual.zip` in the directory containing
-`project.godot`. Preserve Unix execute permissions. Replace an existing
-installation as a unit, keeping any local changes separately. Test with
-`./addons/gdupdater/gdupdater version --json` on Linux or macOS, or
-`addons\gdupdater\gdupdater.cmd version --json` on Windows.
-
-## GPM installation
-
-For a release, serve `gpm-index.toml` and the four slice ZIPs side by side.
-The [distribution test](../packaging/install_test.go) installs from an isolated
-local copy. For your own HTTPS mirror, put this in a fresh project's
-`addons.toml` after replacing the example URLs. Keep only the platforms
-you intend to build.
+Serve the index, all four slice ZIPs and the manual ZIP side by side.
+Keep their original names and bytes. Configure the mirror in `addons.toml`
+using its actual HTTPS URLs.
 
 ```toml
-[project]
-platforms = ["linux.x86_64", "windows.x86_64", "macos.arm64"]
-
 [addons.gdupdater]
 source = "archive"
-url = "https://downloads.example.org/gdupdater/0.1.0-dev/gdupdater-0.1.0-dev-manual.zip"
-index = "https://downloads.example.org/gdupdater/0.1.0-dev/gpm-index.toml"
+url = "https://downloads.example.org/gdupdater/0.1.0/gdupdater-0.1.0-manual.zip"
+index = "https://downloads.example.org/gdupdater/0.1.0/gpm-index.toml"
 ```
-
-Run `gpm install`. Commit the manifest and generated `addons.lock` to the
-game's repository. Keep `.gpm-state.toml` local. Use `gpm update gdupdater`
-when changing pins and review the lockfile. Do not edit its digests manually.
-GPM also selects the host platform automatically. A release on GitHub can
-carry the same index and archives next to each other. Only use the
-`github-release` source with a published tag that actually carries the index.
-
-| Machine | GPM platform | Tool directory under `addons/gdupdater/bin/` |
-| --- | --- | --- |
-| Linux x86-64 | `linux.x86_64` | `linux-x86_64/` |
-| Windows x86-64 | `windows.x86_64` | `windows-x86_64/` |
-| macOS Apple Silicon | `macos.arm64` | `macos-arm64/` |
-
-The native tools never download replacement binaries. If the editor reports
-a version mismatch, reinstall the complete addon and required slices.
-Keep the wrappers and `bin/` out of game exports. Only the matching
-runtime enters the prepared game. Continue with the [editor guide](editor.md)
-or [headless publishing](publishing.md).

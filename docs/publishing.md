@@ -119,7 +119,7 @@ When creating a Linux archive on Windows, the packager restores executable
 bits for the launcher, helper and game. Package on Linux when additional
 files require custom executable permissions.
 
-## macOS preview
+## macOS
 
 The [native checks](validation.md#signed-macos-game) cover Developer ID
 signing, notarization, packaging, in-game update and rollback on Apple
@@ -215,7 +215,7 @@ limits are 4 GiB compressed, 8 GiB expanded, 4 GiB per file, 32,768 entries,
 links, no links, devices, special modes or path aliases are allowed.
 Allow space for the installed game, a
 complete additional extracted version, the compressed download and retained
-older versions. This preview preserves older versions conservatively.
+older versions. The publisher retains older versions conservatively.
 
 ## Hosting and trust
 

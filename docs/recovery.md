@@ -25,7 +25,7 @@ temporary file beside `current.json`, flush it and atomically rename it to
 `current.json`. Reopen the outer launcher. Leave the journal and trusted
 metadata in place. An ambiguous transaction may still require a new install.
 
-## Apple Silicon preview
+## Apple Silicon
 
 A power loss can leave the new app installed with no running supervisor.
 When a game cannot boot, its own helper cannot perform a repair. Close
