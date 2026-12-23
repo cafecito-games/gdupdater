@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/bundle"
 	"github.com/cafecito-games/gdupdater/internal/feed"
@@ -26,10 +27,12 @@ const usage = `usage: gdupdater COMMAND [options] [--json]
           --root FILE --input EXPORT --output NEW_DIR [--dry-run]
   package --input PREPARED --output NEW_DIR [--notes TEXT]
   publish --repository DIR [--keys DIR] --input PACKAGES [--input PACKAGES ...]
-          [--minimum-build N] [--dry-run]
+          [--minimum-build N] [--allow-lower-minimum] [--dry-run]
   renew   --repository DIR [--keys DIR] [--dry-run]
+  rotate-root --repository DIR --keys DIR [--dry-run]
   verify  --repository DIR_OR_HTTPS_URL --root FILE
-For publish and renew, --keys defaults to GDUPDATER_KEYS_DIR when set.`
+For publish and renew, --keys defaults to GDUPDATER_KEYS_DIR when set.
+publish keeps the published --minimum-build unless a new one is given.`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -51,12 +54,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	f.BoolVar(&machine, "json", machine, "use machine-readable output")
 	var opts bundle.Options
 	var repo, keys, notes string
-	var minimum int
+	minimum := feed.InheritMinimum
+	var allowLower bool
 	var inputs []string
 
 	// Register flags only for the command that consumes them. A misspelled
 	// or misplaced option must not silently change a release.
-	writesRepository := command == "init" || command == "publish" || command == "renew"
+	writesRepository := command == "init" || command == "publish" || command == "renew" || command == "rotate-root"
 	if writesRepository || command == "verify" {
 		f.StringVar(&repo, "repository", "", "repository directory or verification URL")
 	}
@@ -74,7 +78,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		f.StringVar(&opts.Input, "input", "", "source directory")
 		f.StringVar(&opts.Output, "output", "", "new output directory")
 	}
-	if command == "prepare" || command == "publish" || command == "renew" {
+	if command == "prepare" || command == "publish" || command == "renew" || command == "rotate-root" {
 		f.BoolVar(&opts.DryRun, "dry-run", false, "validate without writing")
 	}
 	switch command {
@@ -91,7 +95,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			inputs = append(inputs, dir)
 			return nil
 		})
-		f.IntVar(&minimum, "minimum-build", 0, "minimum playable build")
+		f.IntVar(&minimum, "minimum-build", feed.InheritMinimum, "minimum playable build")
+		f.BoolVar(&allowLower, "allow-lower-minimum", false, "permit a lower minimum build")
 	}
 	fail := func(status int, err error) int {
 		if machine {
@@ -123,7 +128,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var missing string
 	f.VisitAll(func(option *flag.Flag) {
 		switch option.Name {
-		case "json", "notes", "dry-run", "minimum-build":
+		case "json", "notes", "dry-run", "minimum-build", "allow-lower-minimum":
 			return
 		case "input":
 			if command == "publish" && len(inputs) > 0 && !slices.Contains(inputs, "") {
@@ -169,8 +174,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			records = append(records, r)
 		}
 		result["repository"], result["records"] = repo, records
-		result["dry_run"], result["minimum_build"] = opts.DryRun, minimum
-		err = feed.Publish(repo, keys, records, minimum, opts.DryRun)
+		result["dry_run"] = opts.DryRun
+		if minimum != feed.InheritMinimum {
+			result["minimum_build"] = minimum
+		}
+		err = feed.PublishWith(repo, keys, records, feed.Options{Minimum: minimum, AllowLowerMinimum: allowLower, DryRun: opts.DryRun})
+		warnRootExpiry(keys, result, stderr, machine)
 	case "verify":
 		result["repository"] = repo
 		if model.Target != model.MacOS {
@@ -180,6 +189,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "renew":
 		result["repository"], result["dry_run"] = repo, opts.DryRun
 		err = feed.Publish(repo, keys, nil, 0, opts.DryRun)
+		warnRootExpiry(keys, result, stderr, machine)
+	case "rotate-root":
+		result["repository"], result["dry_run"] = repo, opts.DryRun
+		err = feed.RotateRoot(repo, keys, opts.DryRun)
+		warnRootExpiry(keys, result, stderr, machine)
 	default:
 		return fail(2, errors.New("unknown command"))
 	}
@@ -194,4 +208,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fail(1, err)
 	}
 	return 0
+}
+
+const rootWarning = 60 * 24 * time.Hour
+
+// warnRootExpiry reports the root's remaining life while a ceremony with the
+// offline key can still be scheduled.
+func warnRootExpiry(keys string, result map[string]any, stderr io.Writer, machine bool) {
+	expires, err := feed.RootExpiry(keys)
+	if err != nil {
+		return
+	}
+	result["root_expires"] = expires.UTC().Format(time.RFC3339)
+	if time.Until(expires) < rootWarning {
+		result["root_warning"] = "rotate_root_soon"
+		if !machine {
+			fmt.Fprintf(stderr, "gdupdater: warning: the trusted root expires on %s. Run rotate-root with the offline root key.\n", expires.UTC().Format(time.DateOnly))
+		}
+	}
 }

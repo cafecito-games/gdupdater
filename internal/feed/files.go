@@ -16,24 +16,8 @@ func writeAtomic(name string, data []byte) error {
 }
 
 func replaceFile(name string, write func(io.Writer) error) error {
-	dir := filepath.Dir(name)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".pending-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	err = write(f)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return model.Replace(f.Name(), name)
+	return model.ReplaceFile(name, write)
 }
