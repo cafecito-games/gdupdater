@@ -319,6 +319,11 @@ func TestSupervisedTrials(t *testing.T) {
 		t.Run(c.scenario, func(t *testing.T) {
 			s := fixture(t, true)
 			requireOK(t, model.Write(filepath.Join(s.state, "scenario.json"), c.scenario))
+			for _, stale := range []string{"39", "40"} {
+				requireOK(t, os.MkdirAll(filepath.Join(s.game, "versions", stale), 0700))
+			}
+			unrelated := filepath.Join(s.game, "versions", "notes")
+			requireOK(t, os.Mkdir(unrelated, 0700))
 			var err error
 			s.lease, err = launch.Acquire(s.game)
 			requireOK(t, err)
@@ -353,9 +358,24 @@ func TestSupervisedTrials(t *testing.T) {
 			if got := strings.Join(strings.Fields(string(log)), " "); got != c.events || s.tx.Reason != c.reason {
 				t.Fatalf("launches %q, reason %q", got, s.tx.Reason)
 			}
+			present := func(name string) bool {
+				_, err := os.Lstat(filepath.Join(s.game, "versions", name))
+				return err == nil
+			}
+			if !present("41") || !present("notes") {
+				t.Fatal("removed the previous build or an unrelated directory")
+			}
 			if c.scenario == "valid" {
+				// Only the confirmed build and the one it replaced remain.
+				if present("39") || present("40") || !present("42") {
+					t.Fatal("confirmed update kept builds older than the previous one")
+				}
 				checkRestart(t, s, 42, "confirmed")
 			} else {
+				// A failed attempt removes only its own candidate.
+				if present("42") || !present("39") || !present("40") {
+					t.Fatal("failed update left its candidate or pruned other builds")
+				}
 				checkRestart(t, s, 41, "failed")
 			}
 		})

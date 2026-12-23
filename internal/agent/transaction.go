@@ -81,9 +81,11 @@ func (s *session) acknowledge(ctx context.Context) error {
 		case <-timer.C:
 			return model.Error("launch_failed", errors.New("no supervisor commit"))
 		case <-tick.C:
+			// The supervisor replaces this file while we poll it. A read
+			// that collides with the replacement is retried until the deadline.
 			var latest transaction
 			if err := model.Read(s.journal(), &latest); err != nil {
-				return err
+				continue
 			}
 			if t.ID != latest.ID || latest.failed() {
 				return invalidState

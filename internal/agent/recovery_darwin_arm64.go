@@ -253,10 +253,27 @@ func (s *session) supervise() error {
 			}
 			_ = os.Remove(s.receipt())
 			_ = os.Remove(s.archive())
-			_ = os.Remove(filepath.Join(s.state, "staged.json"))
+			_ = os.Remove(s.stagedStamp())
+			s.pruneAttempts()
 			return nil
 		}
 	}
+}
+
+// pruneAttempts keeps only the app replaced by the transaction this
+// supervisor just confirmed. Each older attempt holds a whole application.
+func (s *session) pruneAttempts() {
+	attempts := filepath.Join(s.state, "attempts")
+	entries, err := os.ReadDir(attempts)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.Name() != s.tx.ID {
+			_ = os.RemoveAll(filepath.Join(attempts, entry.Name()))
+		}
+	}
+	_ = model.SyncDir(attempts)
 }
 
 // open -W supervises LaunchServices; its PID is not the game's PID. Bind
@@ -297,6 +314,9 @@ func (s *session) restoreApp(reason, previous string) error {
 	if err := s.save("failed"); err != nil {
 		return err
 	}
+	// The verified previous app is installed again. What remains in this
+	// attempt is the stopped candidate, which is never offered again.
+	_ = os.RemoveAll(filepath.Join(s.state, "attempts", s.tx.ID))
 	if err := appProcess(s.game, s.current, 0); err != nil {
 		return err
 	}

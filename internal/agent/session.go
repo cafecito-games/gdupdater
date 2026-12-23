@@ -88,13 +88,14 @@ func (s *session) check(ctx context.Context) (message, error) {
 		return event("up_to_date"), nil
 	}
 	s.selected = c
+	// A launch must not pay for hashing or unpacking a multi-gigabyte package
+	// the player may decline again. Installation authenticates every byte.
 	var saved staged
-	if model.Read(filepath.Join(s.state, "staged.json"), &saved) == nil && saved == s.stamp() && s.extract(ctx) == nil {
-		s.ready = true
-		return s.offer("ready"), nil
-	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if model.Read(s.stagedStamp(), &saved) == nil && saved == s.stamp() {
+		if info, err := os.Lstat(s.archive()); err == nil && info.Mode().IsRegular() && info.Size() == c.Size {
+			s.ready = true
+			return s.offer("ready"), nil
+		}
 	}
 	return s.offer("available"), nil
 }
@@ -108,25 +109,48 @@ func (s *session) stamp() staged {
 	return staged{s.selected.Release.Build, s.selected.SHA256}
 }
 
+func (s *session) stagedStamp() string  { return filepath.Join(s.state, "staged.json") }
+func (s *session) partial() string      { return filepath.Join(s.state, "download.partial") }
+func (s *session) partialStamp() string { return filepath.Join(s.state, "download.json") }
+
+// discard removes a cached package that failed authentication so the next
+// check offers a new download instead of the same unusable archive.
+func (s *session) discard() {
+	_ = os.Remove(s.stagedStamp())
+	_ = os.Remove(s.archive())
+	_ = os.RemoveAll(s.stage())
+}
+
 func (s *session) download(ctx context.Context, send func(message)) (message, error) {
 	c := s.selected
 	if c == nil || s.ready {
 		return nil, invalidState
 	}
-	if err := bundle.CheckSpace(s.state, c.Size); err != nil {
+	// Resume only the prefix of this exact package. A prefix of any other
+	// build would be downloaded in full and then rejected.
+	var begun staged
+	var resumed int64
+	if model.Read(s.partialStamp(), &begun) != nil || begun != s.stamp() {
+		if err := os.Remove(s.partial()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if err := model.Write(s.partialStamp(), s.stamp()); err != nil {
+			return nil, err
+		}
+	} else if info, err := os.Lstat(s.partial()); err == nil && info.Mode().IsRegular() {
+		resumed = min(info.Size(), c.Size)
+	}
+	if err := bundle.CheckSpace(s.state, c.Size-resumed); err != nil {
 		return nil, err
 	}
-	partial := filepath.Join(s.state, "download.partial")
-	if err := os.Remove(partial); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	err := c.Download(ctx, partial, func(n int64) { send(message{"event": "progress", "received": min(n, c.Size), "total": c.Size}) })
+	err := c.Download(ctx, s.partial(), func(n int64) { send(message{"event": "progress", "received": min(n, c.Size), "total": c.Size}) })
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(partial)
+	defer os.Remove(s.partial())
+	_ = os.Remove(s.partialStamp())
 	send(event("verifying"))
-	if err := model.Replace(partial, s.archive()); err != nil {
+	if err := model.Replace(s.partial(), s.archive()); err != nil {
 		return nil, err
 	}
 	if err := s.extract(ctx); err != nil {
@@ -135,7 +159,7 @@ func (s *session) download(ctx context.Context, send func(message)) (message, er
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if err := model.Write(filepath.Join(s.state, "staged.json"), s.stamp()); err != nil {
+	if err := model.Write(s.stagedStamp(), s.stamp()); err != nil {
 		return nil, err
 	}
 	s.ready = true
@@ -153,7 +177,12 @@ func (s *session) arm(ctx context.Context) (message, error) {
 	if c.Release != s.selected.Release || c.SHA256 != s.selected.SHA256 || c.Size != s.selected.Size {
 		return nil, model.Error("untrusted", errors.New("staged release withdrawn"))
 	}
-	if err := s.extract(ctx); err != nil {
+	// Authenticate the cached bytes while the game can still report a
+	// failure. The one extraction happens after it exits, from these bytes.
+	if err := bundle.VerifyArchive(ctx, s.archive(), c.Size, c.SHA256); err != nil {
+		if ctx.Err() == nil {
+			s.discard()
+		}
 		return nil, err
 	}
 	if err := s.begin(ctx); err != nil {

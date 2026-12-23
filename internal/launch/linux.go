@@ -75,11 +75,25 @@ func initial(exe string, args []string, lease *os.File) error {
 	return unix.Exec(exe, append([]string{exe}, args...), os.Environ())
 }
 
+// desktopVariables names what a restarted game needs to look and behave as it
+// did before the update: the session, locale, input method, audio, the GPU the
+// player chose and system trust. None of them selects code to load.
+const desktopVariables = `HOME USER LOGNAME PATH TZ
+	LANG LANGUAGE LC_ALL LC_CTYPE LC_MESSAGES LC_NUMERIC LC_TIME LC_COLLATE LC_MONETARY
+	DISPLAY XAUTHORITY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+	XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR XDG_DATA_DIRS XDG_CONFIG_DIRS
+	XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP DESKTOP_SESSION
+	XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
+	XCURSOR_THEME XCURSOR_SIZE
+	PULSE_SERVER PIPEWIRE_RUNTIME_DIR PIPEWIRE_REMOTE
+	DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __NV_PRIME_RENDER_OFFLOAD_PROVIDER __GLX_VENDOR_LIBRARY_NAME __VK_LAYER_NV_optimus
+	SSL_CERT_FILE SSL_CERT_DIR`
+
 // DesktopEnv carries only the desktop session, user data and system trust settings
 // into a supervised launch. No previous launch arguments or loader overrides survive.
 func DesktopEnv() []string {
 	env := []string{LeaseEnv + "=3"}
-	for _, key := range strings.Fields("HOME USER LOGNAME LANG LC_ALL LC_CTYPE PATH DISPLAY XAUTHORITY XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR XDG_SESSION_TYPE WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS PULSE_SERVER SSL_CERT_FILE SSL_CERT_DIR") {
+	for _, key := range strings.Fields(desktopVariables) {
 		if v, ok := os.LookupEnv(key); ok {
 			env = append(env, fmt.Sprintf("%s=%s", key, v))
 		}

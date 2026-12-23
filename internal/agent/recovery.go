@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/launch"
@@ -101,7 +103,11 @@ func (s *session) reconcile() error {
 			if t.PID <= 1 || model.Read(s.receipt(), &receipt) != nil || receipt != t.ack() {
 				return invalidState
 			}
-			return s.save("confirmed")
+			if err := s.save("confirmed"); err != nil {
+				return err
+			}
+			s.settle()
+			return nil
 		}
 		return invalidState
 	}
@@ -134,7 +140,11 @@ func (s *session) reconcile() error {
 		return s.save("disarmed")
 	case "trial", "starting":
 		s.tx.Reason = "supervisor_interrupted"
-		return s.save("failed")
+		if err := s.save("failed"); err != nil {
+			return err
+		}
+		s.abandon()
+		return nil
 	default:
 		return invalidState
 	}
@@ -173,10 +183,13 @@ func (s *session) supervise() error {
 // activate requires the old game to have exited with the lease still held.
 func (s *session) activate() error {
 	if err := s.save("starting"); err != nil {
-		return err
+		return errors.Join(err, s.restore("journal_failed"))
 	}
 	// Player files might have changed during the quit grace period.
 	if err := s.extract(context.Background()); err != nil {
+		if code := model.Code(err); code == "no_space" || code == "not_writable" {
+			return s.restore(code)
+		}
 		return s.restore("archive_changed")
 	}
 	dest := launch.BuildDir(s.game, s.tx.Next)
@@ -236,9 +249,7 @@ func (s *session) superviseTrial() error {
 			if err := s.save("confirmed"); err != nil {
 				return err
 			}
-			_ = os.Remove(s.receipt())
-			_ = os.Remove(s.archive())
-			_ = os.Remove(filepath.Join(s.state, "staged.json"))
+			s.settle()
 			return nil
 		}
 	}
@@ -251,15 +262,53 @@ func exitReason(err error) string {
 	return "exit_before_confirmation"
 }
 
+// settle releases what a confirmed update no longer needs. Only the confirmed
+// build and the one it replaced stay installed.
+func (s *session) settle() {
+	_ = os.Remove(s.receipt())
+	_ = os.Remove(s.archive())
+	_ = os.Remove(s.stagedStamp())
+	s.prune(s.tx.Next, s.tx.Previous.Build)
+}
+
+// prune removes every installed build except those named. The caller holds
+// the installation lease, so none of the removed builds can be running.
+func (s *session) prune(keep ...int) {
+	versions := filepath.Dir(launch.BuildDir(s.game, 0))
+	entries, err := os.ReadDir(versions)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		build, err := strconv.Atoi(entry.Name())
+		if err != nil || strconv.Itoa(build) != entry.Name() || slices.Contains(keep, build) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(versions, entry.Name()))
+	}
+	_ = model.SyncDir(versions)
+}
+
+// abandon removes the stopped candidate of a failed transaction. Arming found
+// that path absent under the lease, so this updater created whatever is there,
+// and the same digest is never offered again.
+func (s *session) abandon() {
+	if s.tx.Next > s.tx.Previous.Build {
+		_ = os.RemoveAll(launch.BuildDir(s.game, s.tx.Next))
+	}
+}
+
+// restore returns the player to the previous build. The old game must come
+// back even when the journal cannot be written, for example on a full disk.
+// Its own helper then reconciles the interrupted transaction.
 func (s *session) restore(reason string) error {
 	s.tx.Reason = reason
-	if err := s.save("failed"); err != nil {
-		return err
-	}
+	saved := s.save("failed")
 	_ = os.Remove(s.receipt())
+	s.abandon()
 	old, err := s.start(s.tx.Previous)
 	if err != nil {
-		return model.Error("launch_failed", err)
+		return errors.Join(saved, model.Error("launch_failed", err))
 	}
-	return old.Process.Release()
+	return errors.Join(saved, old.Process.Release())
 }

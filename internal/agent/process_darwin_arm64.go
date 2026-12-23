@@ -154,7 +154,9 @@ func appProcess(app string, r model.Release, expected int) error {
 	if !st.Mode().IsRegular() {
 		return invalidState
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// A loaded machine can take several seconds to list open files. The
+	// supervisor has no game to return to if this check times out.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-d", "txt", "-Fp", exe)
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
