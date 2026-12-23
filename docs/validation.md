@@ -48,11 +48,11 @@ They did not use a commercial Authenticode certificate. Run
 `task test:e2e:windows` with the [Windows setup](../tests/windows/README.md),
 PowerShell 7, a signed host tool and a MinGW x64 C compiler on PATH.
 
-## Native probes
-
 The [Windows probe](../tests/windows/README.md) separately exercises GUI
 process handles, Unicode paths, a held DLL, bounded selector replacement and
 restoration. It does not contact a feed.
+
+## Signed macOS game
 
 On Apple Silicon running macOS 26.5.2 with Go 1.26.2, all three
 `go test -v -count=1 ./internal/macbundle` tests passed. Two populated test
@@ -73,7 +73,29 @@ execution policy checks. The exchange test rendered **41 → 42 → 41** at
 the same path, including termination of the child immediately after
 the exchange. The full game opened and rendered 41 from a translocated
 path after a scripted move. The helper returned `not_writable` and left
-the installation unchanged.
+the installation unchanged. The installer must tell players to drag the app
+itself in Finder to a writable folder, such as `~/Applications`.
+
+On 23 December 2026, after that Finder move, `task test:e2e:macos` passed
+on the physical Apple Silicon Mac in 36.57 seconds. Gatekeeper was enabled.
+The test used the signed exports from `48c3086` and the installation and
+recovery checks in `f4b2eac`. The helper and game used a local HTTPS test
+origin. The harness compared application files and links to each signed
+payload and verified the ticket and publisher before launch.
+
+| Stage | Observed result |
+| --- | --- |
+| Initial download | Quarantined 41 rendered apple, loaded extension 41, completed the helper handshake and confirmed. |
+| In-game update | 41 reached READY, authorized handoff and quit. Launch Services started 42 at the same path. It rendered pear with extension 42 and confirmed while the origin was unavailable. |
+| Failed trial | 43 loaded its own native library and exited 23 before confirmation. The supervisor restored the previous signed app. Build 42 reported recovery once, confirmed and suppressed 43 on the next check. |
+| Offline repair | With the supervisor gone, the harness put the sealed 43 back at the installed path and supplied an invalid display driver. Godot aborted before autoloads. The harness moved 43 aside and restored verified 42 from the retained backup. It opened, rendered and confirmed without a feed request. |
+| Final checks | Every game event retained the original save marker. The restored app reported build 42 and passed deep code signature verification, ticket validation and system execution assessment again. |
+
+The early engine failure uses a startup error to test the lack of a running
+addon without embedding a native crash in a signed download. If the
+supervisor and the game are both unavailable, follow the [external recovery
+procedure](recovery.md). A running supervisor is necessary for automatic
+restoration.
 
 The [Apple Silicon job](https://github.com/cafecito-games/gdupdater/actions/runs/51385045153)
 runs Go checks with no signing credentials. A separate desktop probe on a
@@ -89,9 +111,9 @@ team ID. These applications were never submitted to Apple.
 passed the release panel, standalone publisher, clean consumer and GPM
 checks, then attested the commit-specific preview downloads.
 
-For the [`48c3086` preview](https://github.com/cafecito-games/gdupdater/actions/runs/51388818575/artifacts/17687206957),
+For the [`f4b2eac` preview](https://github.com/cafecito-games/gdupdater/actions/runs/51393749064/artifacts/17687189047),
 an independent download on Apple Silicon matched all nine entries in
-`SHA256SUMS`. GitHub CLI verified the [provenance](https://github.com/cafecito-games/gdupdater/attestations/85926756)
+`SHA256SUMS`. GitHub CLI verified the [provenance](https://github.com/cafecito-games/gdupdater/attestations/85938627)
 for that manifest against the repository and full source commit. The
 attestation lists all ten files. GitHub Actions downloads expire.
 
@@ -110,11 +132,30 @@ attestation lists all ten files. GitHub Actions downloads expire.
   crashes and lease reclamation. The [hosting tests](hosting.md) use a
   temporary HTTPS server and cut off deployment after each write.
 
-## Release gates
+## Scope and implementation decisions
 
-A development preview must not be represented as a supported v1 release.
-The full acceptance matrix includes real native launchers, vendor-signed
-bundles, platform identity continuity, the editor workflow, encrypted custom
-engine exports, native extensions, interruption and recovery tests, independent
-consumer validation and verified distribution artifacts. A successful probe
-covers only the operations it exercises.
+This evidence applies to a development preview. The latest code checks for
+the preview above ran on [Linux](https://github.com/cafecito-games/gdupdater/actions/runs/51393749064),
+[Windows](https://github.com/cafecito-games/gdupdater/actions/runs/51393749132)
+and [Apple Silicon](https://github.com/cafecito-games/gdupdater/actions/runs/51393749404).
+The interactive Mac test is separate from ordinary CI.
+
+- The offline selector pins game, channel and target. The signed release
+  also binds the feed and entry point. Signed payload metadata binds the
+  initial download to prevent substituting a different installer. The agent
+  streams payloads into bounded temporary files to limit memory use.
+- Linux requires the game and helper to be siblings. An inherited lock
+  permits one launch per installation through handoff. Windows embeds
+  launcher branding before signing. The hosted Windows GUI used ANGLE
+  because the runner could not initialize the native OpenGL renderer.
+- The stock Godot 4.7.2 macOS template is universal. The full game test
+  selects its arm64 slice **before** signing. It exercises a writable local
+  APFS installation on the same volume as Application Support. The helper
+  rejects read-only mounts, Downloads and known translocation paths.
+- A fixture-only build option lets Mac and Windows tests trust a temporary
+  loopback certificate without changing system trust. Production tools omit
+  that option. Bóveda is used only for the protected Mac test workflow.
+- The reference publisher has one key per TUF role. Game publishers
+  provide their own signing policy, initial download authentication,
+  platform signing and renewal schedule. See [publishing](publishing.md)
+  and [hosting](hosting.md).

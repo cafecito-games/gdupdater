@@ -121,9 +121,9 @@ files require custom executable permissions.
 
 ## macOS preview
 
-The [native checks](validation.md) cover Developer ID signing, notarization,
-packaging and a quarantined bundle exchange. The full in-game Mac update
-and rollback remain under test. Have players drag the expanded application
+The [native checks](validation.md#signed-macos-game) cover Developer ID
+signing, notarization, packaging, in-game update and rollback on Apple
+Silicon. Have players drag the expanded application
 in Finder to a writable local installation, such as `~/Applications`.
 macOS can [translocate a downloaded app](https://developer.apple.com/documentation/fileprovider/nsfileprovidererror/providertranslocated)
 to a read-only location. In that case, offer to move or reinstall it.

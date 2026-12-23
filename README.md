@@ -17,7 +17,11 @@ Godot editor. Keep production signing credentials away from the fixtures.
 | --- | --- | --- |
 | Linux x86-64 | Folder in a tar.gz | Signed update, offline reopen and rollback with embedded and external PCKs |
 | Windows x86-64 | Folder in a ZIP | Signed GUI update, native DLL replacement and rollback from a Unicode path |
-| macOS arm64 | Application bundle in a ZIP | Developer ID, notarization, quarantined launch and APFS recovery probes. Full in-game update and rollback pending. |
+| macOS arm64 | Application bundle in a ZIP | Developer ID, notarization, Gatekeeper launch, in-game update, automatic rollback and offline restore on APFS |
+
+On macOS, drag the extracted app in Finder to a writable folder such as
+`~/Applications` before the first launch. If macOS launched the app from a
+read-only location, quit the game, move it in Finder and reopen it.
 
 [Install with GPM or manually](docs/install.md) · [Configure the editor](docs/editor.md) ·
 [Integrate the runtime](docs/runtime.md) · [Publish](docs/publishing.md) ·
@@ -67,7 +71,7 @@ exports contain the driver that makes build 43 exit before confirmation.
 The updater treats the export's PCK and libraries as opaque files.
 The [example configuration](orchard.toml) uses a placeholder HTTPS feed.
 
-See [native test evidence and remaining gates](docs/validation.md) and
+See [native test evidence and limitations](docs/validation.md) and
 [private security reporting](SECURITY.md).
 
 Licensed under the [MIT License](LICENSE) by Cafecito Games LLC.
