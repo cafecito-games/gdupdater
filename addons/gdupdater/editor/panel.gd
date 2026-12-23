@@ -194,7 +194,8 @@ func _publish_tab() -> void:
 			"Use the packaging output from Prepare, or hand its archives and record to CI. Configure signing outside Godot with GDUPDATER_KEYS_DIR."
 	)
 	_field(stack, "Repository", "Local repository", "", "directory")
-	_field(stack, "Minimum", "Minimum build", "0")
+	_field(stack, "Minimum", "Minimum build")
+	_fields["Minimum"].placeholder_text = "Keep the published minimum"
 	var row: HBoxContainer = HBoxContainer.new()
 	stack.add_child(row)
 	_action(row, "check_publish", "Preview publication")
@@ -247,16 +248,11 @@ func _args(action: String) -> PackedStringArray:
 			)
 		"publish":
 			args = PackedStringArray(
-					[
-						"publish",
-						"--repository",
-						_path("Repository"),
-						"--input",
-						_path("Packages"),
-						"--minimum-build",
-						_fields["Minimum"].text,
-					]
+					["publish", "--repository", _path("Repository"), "--input", _path("Packages")]
 			)
+			# Without the flag the publisher keeps each target's published minimum.
+			if not _fields["Minimum"].text.is_empty():
+				args.append_array(["--minimum-build", _fields["Minimum"].text])
 		"verify":
 			var repo: String = _fields["Remote"].text
 			if repo.is_empty():
