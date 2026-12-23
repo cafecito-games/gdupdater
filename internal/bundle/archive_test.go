@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+// These cases prepare and extract a package for the host target with a
+// Linux fixture, so they apply to the Linux build only.
+
+//go:build linux && amd64
+
 package bundle
 
 import (
