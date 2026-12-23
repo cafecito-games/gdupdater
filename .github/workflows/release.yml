@@ -96,7 +96,7 @@ jobs:
         with:
           name: gdupdater-${{ github.sha }}
           path: dist
-      - name: Check release files, main and tags
+      - name: Check release files and version tags
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -110,11 +110,11 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           tags=$(gh api --paginate "$repo/tags?per_page=100" --jq '.[] | .name | select(startswith("v"))' |
             LC_ALL=C sort | sha256sum | cut -d' ' -f1)
-          if [[ "$tags" != "$EXPECTED_TAGS" || "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
-            echo "::error::main or version tags changed during testing. Start a new run."
+          if [[ "$tags" != "$EXPECTED_TAGS" ]]; then
+            echo "::error::Version tags changed during testing. Start a new run to recalculate the version."
             exit 1
           fi
-          echo "Verified ${#files[@]} files for v$VERSION." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified ${#files[@]} files for v$VERSION at $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the tested GPM slices, manual addon, tools and checksums
         if: ${{ !inputs.dry_run }}
         env:

@@ -48,9 +48,13 @@ digest in the index. The protected [Orchard signing job](macos-signing.md)
 runs separately. Releasing GDUpdater does not use game signing keys or
 submit anything to Apple.
 
+The release tags the commit on `main` when you started the run. Later
+pushes to `main` do not interrupt the run or change what it ships. If the
+set of `v*` tag names changes during testing, the workflow stops. Start a
+new run to recalculate the version.
+
 For a public run, CI attests the tested assets and rechecks their manifest.
-The publish job refuses to proceed if main or the set of version tag names
-changed while tests ran. It passes the tested commit and all ten files to
+It passes the tested commit and all ten files to
 [GitHub CLI](https://cli.github.com/manual/gh_release_create), which stages
 the assets in a draft before publishing. If upload fails, inspect drafts
 and tags before starting a new run. Never replace a published slice under
