@@ -34,5 +34,5 @@ window/vsync/vsync_mode=0
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
-gl_compatibility/driver.windows="opengl3"
-gl_compatibility/fallback_to_angle=false
+gl_compatibility/driver.windows="opengl3_angle"
+gl_compatibility/fallback_to_native=false

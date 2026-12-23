@@ -31,6 +31,8 @@ func _ready() -> void:
 	await RenderingServer.frame_post_draw
 	print("Windows trial frame rendered")
 	var suffix: String = "%s-%d" % [_build, OS.get_process_id()]
+	var renderer: String = RenderingServer.get_current_rendering_driver_name()
+	_write("renderer-" + suffix, renderer + " " + RenderingServer.get_video_adapter_name())
 	_write("frame-" + suffix, DisplayServer.get_name())
 	if _build == "43":
 		get_tree().quit(43)

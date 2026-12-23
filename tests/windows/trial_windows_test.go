@@ -57,6 +57,27 @@ func prepare(t *testing.T) string {
 	project := filepath.Join(root, "project")
 	helper := filepath.Join(root, "helper.exe")
 	must(t, os.CopyFS(project, os.DirFS("game")))
+	// Re-export for Vulkan so the PCK includes the correct renderer settings.
+	var vulkan []byte
+	if driver := os.Getenv("GDUPDATER_SWIFTSHADER"); driver != "" {
+		var err error
+		vulkan, err = os.ReadFile(driver)
+		must(t, err)
+		name := filepath.Join(project, "project.godot")
+		data, err := os.ReadFile(name)
+		must(t, err)
+		prefix, _, ok := strings.Cut(string(data), "[rendering]")
+		if !ok {
+			t.Fatal("missing rendering section")
+		}
+		must(t, os.WriteFile(name, []byte(prefix+`[rendering]
+
+renderer/rendering_method="mobile"
+rendering_device/driver.windows="vulkan"
+rendering_device/fallback_to_d3d12=false
+rendering_device/fallback_to_opengl3=false
+`), 0600))
+	}
 	godot := os.Getenv("GODOT")
 	version := run(t, godot, "--version")
 	if !strings.HasPrefix(version, "4.7.2.stable.official.") {
@@ -81,8 +102,8 @@ func prepare(t *testing.T) string {
 		_, err := os.Stat(filepath.Join(dir, "Orchard.pck"))
 		must(t, err)
 		must(t, os.WriteFile(filepath.Join(dir, "helper.exe"), helperBytes, 0700))
-		if mesa := os.Getenv("GDUPDATER_MESA"); mesa != "" {
-			must(t, os.CopyFS(dir, os.DirFS(mesa)))
+		if vulkan != nil {
+			must(t, os.WriteFile(filepath.Join(dir, "vulkan-1.dll"), vulkan, 0600))
 		}
 	}
 	// A private copy of an actual system DLL remains open during both trials,
@@ -141,6 +162,12 @@ func TestGUITrial(t *testing.T) {
 	wait := func(name string) string {
 		t.Helper()
 		for deadline := time.Now().Add(65 * time.Second); time.Now().Before(deadline); {
+			if strings.HasPrefix(name, "frame-41-") {
+				log := read("versions/41/trial.log")
+				if strings.Contains(log, "ERROR: Failed to create") || strings.Contains(log, "ERROR: Could not initialize") {
+					t.Fatal("initial renderer failed before handoff")
+				}
+			}
 			if msg := read("error"); msg != "" {
 				t.Fatal(msg)
 			}
@@ -193,6 +220,7 @@ func TestGUITrial(t *testing.T) {
 		if wait(fmt.Sprintf("frame-%d-%d", build, pid)) != "Windows" {
 			t.Fatal("no rendered Windows frame")
 		}
+		t.Logf("build=%d GUI renderer=%s", build, wait(fmt.Sprintf("renderer-%d-%d", build, pid)))
 		mark(fmt.Sprintf("start-%d", pid))
 		if wait(fmt.Sprintf("armed-%d", build)) != strconv.Itoa(pid) {
 			t.Fatal("supervisor attached to wrong parent")

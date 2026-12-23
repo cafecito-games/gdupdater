@@ -18,10 +18,6 @@ jobs:
     timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
-      GALLIUM_DRIVER: llvmpipe
-      LP_NUM_THREADS: '2'
-      WGL_DISABLE_ERROR_DIALOGS: '1'
-      MESA_SHADER_CACHE_DISABLE: 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -29,7 +25,7 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.x'
-      - name: Install pinned stock editor, templates, checks and software OpenGL
+      - name: Install pinned stock editor, templates and checks
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -47,17 +43,13 @@ jobs:
           Get-CheckedAsset "$($stock)_export_templates.tpz" templates.zip ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079
           Get-CheckedAsset 'https://github.com/cafecito-games/gdkit/releases/download/v0.17.0/gdkit_0.17.0_Windows_x86_64.zip' gdkit.zip 6c9efb9f5393d2ab6714e97b1ea3136641a42323db915477098c3d144a3242c2
           Get-CheckedAsset 'https://github.com/go-task/task/releases/download/v3.54.0/task_windows_amd64.zip' task.zip 837f42f71899ea41d07a47acc81d4d6ea80cb41c68292345f915c656473efcb7
-          Get-CheckedAsset 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z' mesa.7z c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
           Expand-Archive editor.zip editor
           Expand-Archive task.zip task
           Expand-Archive gdkit.zip gdkit
           $templates = "$env:APPDATA\Godot\export_templates\4.7.2.stable"
           7z e templates.zip "-o$templates" 'templates/windows_release_x86_64.exe' 'templates/version.txt'
           if ($LASTEXITCODE) { throw "Template extraction failed" }
-          7z e mesa.7z -omesa 'x64/opengl32.dll' 'x64/libgallium_wgl.dll'
-          if ($LASTEXITCODE) { throw "Mesa extraction failed" }
           "GODOT=$((Get-ChildItem editor\*console.exe).FullName)" >> $env:GITHUB_ENV
-          "GDUPDATER_MESA=$env:RUNNER_TEMP\mesa" >> $env:GITHUB_ENV
           # Avoid the runner's default 8.3 profile alias for all fixture paths.
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
@@ -65,4 +57,18 @@ jobs:
           "$env:RUNNER_TEMP\task" >> $env:GITHUB_PATH
       - name: Run Windows GUI trial and recovery
         shell: pwsh
-        run: task test:trial:windows
+        run: |
+          # Stock Godot includes ANGLE. On GPU-less hosts, D3D11 normally
+          # selects the Microsoft software adapter.
+          $log = Join-Path $env:RUNNER_TEMP 'windows-trial.log'
+          task test:trial:windows 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          if (!(Select-String -Path $log -SimpleMatch 'initial renderer failed before handoff' -Quiet)) {
+            throw 'Windows GUI trial failed'
+          }
+          # Require a real Windows window and the complete trial on either path.
+          $swift = Get-ChildItem "$env:ProgramFiles\Google\Chrome\Application\*\vk_swiftshader.dll" | Select-Object -First 1
+          if (!$swift) { throw 'ANGLE failed and no Chrome SwiftShader runtime is installed' }
+          Write-Warning "ANGLE unavailable. Re-exporting for Vulkan with $($swift.FullName)"
+          $env:GDUPDATER_SWIFTSHADER = $swift.FullName
+          task test:trial:windows
