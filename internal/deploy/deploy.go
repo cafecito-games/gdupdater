@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -143,6 +144,7 @@ func deploy(ctx context.Context, o Options, afterWrite func(string) error) error
 	if plan.objects[len(plan.objects)-1].hash != next {
 		return errors.New("source timestamp changed during verification")
 	}
+	deployed := map[string]object{}
 	if base != "empty" && base != next {
 		prior, err := inspect(dst, o.Root, o.Origin)
 		if err != nil {
@@ -150,6 +152,20 @@ func deploy(ctx context.Context, o Options, afterWrite func(string) error) error
 		}
 		if err := plan.advances(prior); err != nil {
 			return err
+		}
+		for _, obj := range prior.objects {
+			deployed[obj.name] = obj
+		}
+	}
+	swept := map[string]bool{}
+	for _, obj := range plan.objects {
+		dir := path.Dir(obj.name)
+		if swept[dir] {
+			continue
+		}
+		swept[dir] = true
+		if err := sweep(dst, dir); err != nil {
+			return fmt.Errorf("remove interrupted writes in %s: %w", dir, err)
 		}
 	}
 	if base != next {
@@ -164,7 +180,7 @@ func deploy(ctx context.Context, o Options, afterWrite func(string) error) error
 					return errors.New("proposed metadata expired during publication")
 				}
 			}
-			written, err := put(src, dst, obj, base)
+			written, err := put(ctx, src, dst, obj, base, deployed)
 			if err != nil {
 				return fmt.Errorf("publish %s: %w", obj.name, err)
 			}
