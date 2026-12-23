@@ -44,6 +44,20 @@ For a manual install, extract `gdupdater-<version>-manual.zip` beside
 `project.godot`. [Builds from source](docs/install.md#build-from-source)
 and verified CI downloads are also available.
 
+### Install the agent skill
+
+From your game directory, install the [gdupdater skill](skills/gdupdater/SKILL.md)
+for your coding agent with the [Skills CLI](https://github.com/vercel-labs/skills).
+
+```sh
+npx skills add cafecito-games/gdupdater --skill gdupdater
+```
+
+The skill guides agents through project setup, the startup handshake and a
+GitHub Actions release. It includes [workflow templates](skills/gdupdater/assets)
+that sign with environment secrets and deploy the feed to an S3-compatible
+bucket. Install the addon separately using the instructions above.
+
 ## Add updates to a game
 
 1. Enable **GDUpdater** in **Project → Project Settings → Plugins**.

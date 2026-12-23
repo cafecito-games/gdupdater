@@ -1,0 +1,279 @@
+name: Release
+run-name: Release build ${{ inputs.build }}${{ inputs.dry_run && ' (dry run)' || '' }}
+
+# Ships the direct-download builds and their in-game update. Store presets
+# are never exported here.
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build number. Must be higher than every build already published on this channel.
+        required: true
+        type: string
+      version:
+        description: Display version. Defaults to config/version in project.godot.
+        type: string
+      minimum_build:
+        description: Oldest build still allowed to play. Players below it see the update as required.
+        type: string
+        default: '0'
+      notes:
+        description: Plain-text release notes shown in game (up to 8 KiB).
+        type: string
+      dry_run:
+        description: Export, package and check the signing keys without changing the feed.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CHANNEL: stable
+  RELEASE_CONFIG: release/mygame.toml
+  TRUSTED_ROOT: release/stable/root.json
+  GDUPDATER: ./addons/gdupdater/gdupdater
+  # One line per direct-download preset: target|export preset|entry point.
+  # The entry point must match [targets.<target>] in the release TOML.
+  EXPORTS: |
+    linux-x86_64|Linux|mygame.x86_64
+    windows-x86_64|Windows|mygame.exe
+
+jobs:
+  build:
+    name: Export, prepare and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check the release inputs
+        id: identity
+        env:
+          BUILD: ${{ inputs.build }}
+          MINIMUM_BUILD: ${{ inputs.minimum_build }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BUILD" =~ ^[1-9][0-9]{0,9}$ ]] || ((BUILD > 2147483647)); then
+            echo "::error::Build must be a whole number from 1 through 2147483647."
+            exit 1
+          fi
+          if [[ ! "$MINIMUM_BUILD" =~ ^(0|[1-9][0-9]{0,9})$ ]] || ((MINIMUM_BUILD > BUILD)); then
+            echo "::error::Minimum build must be a whole number no higher than the build."
+            exit 1
+          fi
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' project.godot)
+          fi
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::Enter a display version or set config/version in project.godot."
+            exit 1
+          fi
+          for required in "$RELEASE_CONFIG" "$TRUSTED_ROOT" addons.lock; do
+            if [[ ! -s "$required" ]]; then
+              echo "::error::$required is missing. Finish the one-time setup first."
+              exit 1
+            fi
+          done
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Godot, export templates and GPM
+        run: |
+          release/install-tools.sh "$RUNNER_TEMP/tools" --godot
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          echo "XDG_DATA_HOME=$RUNNER_TEMP/tools/data" >> "$GITHUB_ENV"
+
+      - name: Install GDUpdater from addons.lock
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          gpm install
+          "$GDUPDATER" version --json
+
+      - name: Export the direct-download presets
+        run: |
+          set -euo pipefail
+          godot --headless --path . --import
+          while IFS='|' read -r target preset entrypoint; do
+            [[ -n "$target" ]] || continue
+            mkdir -p "$RUNNER_TEMP/export/$target"
+            godot --headless --path . --export-release "$preset" \
+              "$RUNNER_TEMP/export/$target/$entrypoint"
+            # Godot can exit successfully after a failed export. The stamp also
+            # proves that the preset opted in to updates.
+            for exported in "$entrypoint" gdupdater-export.json; do
+              if [[ ! -s "$RUNNER_TEMP/export/$target/$exported" ]]; then
+                echo "::error::Preset $preset did not produce $exported."
+                exit 1
+              fi
+            done
+          done <<<"$EXPORTS"
+
+      - name: Prepare every target
+        env:
+          BUILD: ${{ inputs.build }}
+          VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          while IFS='|' read -r target _; do
+            [[ -n "$target" ]] || continue
+            "$GDUPDATER" prepare --config "$RELEASE_CONFIG" --target "$target" \
+              --channel "$CHANNEL" --root "$TRUSTED_ROOT" \
+              --version "$VERSION" --build "$BUILD" \
+              --input "$RUNNER_TEMP/export/$target" --output "$RUNNER_TEMP/prepared/$target"
+          done <<<"$EXPORTS"
+
+      # Platform code signing belongs here, between prepare and package. For
+      # Windows, sign the launcher, the game executable and gdupdater-agent.exe
+      # in the prepared tree.
+
+      - name: Package every target
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          notes=()
+          if [[ -n "$NOTES" ]]; then
+            notes=(--notes "$NOTES")
+          fi
+          while IFS='|' read -r target _; do
+            [[ -n "$target" ]] || continue
+            "$GDUPDATER" package --input "$RUNNER_TEMP/prepared/$target" \
+              --output "$RUNNER_TEMP/packages/$target" "${notes[@]}"
+          done <<<"$EXPORTS"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-build-${{ inputs.build }}
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Sign, publish and deploy the feed
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The only job that sees signing keys or bucket credentials.
+    environment: feed-stable
+    # Shared with the renewal workflow so the feed has one writer at a time.
+    concurrency:
+      group: feed-stable
+      cancel-in-progress: false
+    env:
+      FEED_S3_BUCKET: ${{ vars.FEED_S3_BUCKET }}
+      FEED_S3_PREFIX: ${{ vars.FEED_S3_PREFIX }}
+      FEED_S3_ENDPOINT_URL: ${{ vars.FEED_S3_ENDPOINT_URL }}
+      AWS_DEFAULT_REGION: ${{ vars.FEED_S3_REGION || 'us-east-1' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install GPM
+        run: |
+          release/install-tools.sh "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      - name: Install GDUpdater from addons.lock
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          gpm install --host-only
+          "$GDUPDATER" version --json
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packages-build-${{ inputs.build }}
+          path: ${{ runner.temp }}/packages
+
+      - name: Read the feed URL from the release configuration
+        run: |
+          set -euo pipefail
+          feed_url=$(sed -n 's/^feed = "\(.*\)"$/\1/p' "$RELEASE_CONFIG")
+          [[ "$feed_url" == https://*/ ]]
+          echo "FEED_URL=$feed_url" >> "$GITHUB_ENV"
+
+      - name: Fetch the live feed
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FEED_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FEED_S3_SECRET_ACCESS_KEY }}
+        run: release/feed.sh fetch "$RUNNER_TEMP/feed" "$RUNNER_TEMP/feed-state"
+
+      - name: Load the online signing keys
+        env:
+          TARGETS_KEY: ${{ secrets.GDUPDATER_TARGETS_KEY }}
+          SNAPSHOT_KEY: ${{ secrets.GDUPDATER_SNAPSHOT_KEY }}
+          TIMESTAMP_KEY: ${{ secrets.GDUPDATER_TIMESTAMP_KEY }}
+        run: release/load-signing-keys.sh "$RUNNER_TEMP/keys"
+
+      - name: Check the publication without writing
+        env:
+          MINIMUM_BUILD: ${{ inputs.minimum_build }}
+        run: |
+          set -euo pipefail
+          inputs=()
+          for packages in "$RUNNER_TEMP"/packages/*/; do
+            inputs+=(--input "${packages%/}")
+          done
+          "$GDUPDATER" publish --repository "$RUNNER_TEMP/feed" --keys "$RUNNER_TEMP/keys" \
+            "${inputs[@]}" --minimum-build "$MINIMUM_BUILD" --dry-run
+
+      - name: Sign and publish into the fetched feed
+        if: ${{ !inputs.dry_run }}
+        env:
+          MINIMUM_BUILD: ${{ inputs.minimum_build }}
+        run: |
+          set -euo pipefail
+          inputs=()
+          for packages in "$RUNNER_TEMP"/packages/*/; do
+            inputs+=(--input "${packages%/}")
+          done
+          "$GDUPDATER" publish --repository "$RUNNER_TEMP/feed" --keys "$RUNNER_TEMP/keys" \
+            "${inputs[@]}" --minimum-build "$MINIMUM_BUILD"
+          "$GDUPDATER" verify --repository "$RUNNER_TEMP/feed" --root "$TRUSTED_ROOT"
+
+      - name: Remove the signing keys
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - name: Deploy to the bucket
+        if: ${{ !inputs.dry_run }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FEED_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FEED_S3_SECRET_ACCESS_KEY }}
+        run: release/feed.sh push "$RUNNER_TEMP/feed" "$RUNNER_TEMP/feed-state"
+
+      - name: Verify the public feed as a player would
+        if: ${{ !inputs.dry_run }}
+        run: '"$GDUPDATER" verify --repository "$FEED_URL" --root "$TRUSTED_ROOT"'
+
+      - name: Summarize the release
+        env:
+          BUILD: ${{ inputs.build }}
+          VERSION: ${{ needs.build.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          {
+            if [[ "$DRY_RUN" == true ]]; then
+              echo "### Dry run of $VERSION (build $BUILD). The feed is unchanged."
+            else
+              echo "### $VERSION (build $BUILD) is live on $FEED_URL"
+            fi
+            echo
+            echo "First-install archives are in the \`packages-build-$BUILD\` artifact."
+            echo
+            echo "| Target | Archive | SHA-256 |"
+            echo "| --- | --- | --- |"
+            for record in "$RUNNER_TEMP"/packages/*/record.json; do
+              target=$(basename "$(dirname "$record")")
+              jq -r --arg target "$target" \
+                '"| \($target) | \($target)/\(.initial) | `\(.initial_sha256)` |"' "$record"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

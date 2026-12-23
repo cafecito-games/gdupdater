@@ -1,0 +1,91 @@
+name: Renew update feed
+
+# The feed's signed timestamp is valid for 24 hours. Without a fresh signature
+# installed games stop trusting the feed, even when no new build is released.
+# Running every 6 hours leaves room for a delayed or failed run.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Shared with the release workflow so the feed has one writer at a time.
+concurrency:
+  group: feed-stable
+  cancel-in-progress: false
+
+env:
+  RELEASE_CONFIG: release/mygame.toml
+  TRUSTED_ROOT: release/stable/root.json
+  GDUPDATER: ./addons/gdupdater/gdupdater
+
+jobs:
+  renew:
+    name: Re-sign and deploy the feed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: feed-stable
+    env:
+      FEED_S3_BUCKET: ${{ vars.FEED_S3_BUCKET }}
+      FEED_S3_PREFIX: ${{ vars.FEED_S3_PREFIX }}
+      FEED_S3_ENDPOINT_URL: ${{ vars.FEED_S3_ENDPOINT_URL }}
+      AWS_DEFAULT_REGION: ${{ vars.FEED_S3_REGION || 'us-east-1' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install GPM
+        run: |
+          release/install-tools.sh "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      - name: Install GDUpdater from addons.lock
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # Renewal only runs the publisher CLI, so skip the export runtimes.
+        run: |
+          gpm install --host-only
+          "$GDUPDATER" version --json
+
+      - name: Read the feed URL from the release configuration
+        run: |
+          set -euo pipefail
+          feed_url=$(sed -n 's/^feed = "\(.*\)"$/\1/p' "$RELEASE_CONFIG")
+          [[ "$feed_url" == https://*/ ]]
+          echo "FEED_URL=$feed_url" >> "$GITHUB_ENV"
+
+      - name: Fetch the live feed
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FEED_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FEED_S3_SECRET_ACCESS_KEY }}
+        run: release/feed.sh fetch "$RUNNER_TEMP/feed" "$RUNNER_TEMP/feed-state"
+
+      - name: Load the online signing keys
+        env:
+          TARGETS_KEY: ${{ secrets.GDUPDATER_TARGETS_KEY }}
+          SNAPSHOT_KEY: ${{ secrets.GDUPDATER_SNAPSHOT_KEY }}
+          TIMESTAMP_KEY: ${{ secrets.GDUPDATER_TIMESTAMP_KEY }}
+        run: release/load-signing-keys.sh "$RUNNER_TEMP/keys"
+
+      - name: Re-sign the feed metadata
+        run: |
+          set -euo pipefail
+          "$GDUPDATER" renew --repository "$RUNNER_TEMP/feed" --keys "$RUNNER_TEMP/keys" --dry-run
+          "$GDUPDATER" renew --repository "$RUNNER_TEMP/feed" --keys "$RUNNER_TEMP/keys"
+          "$GDUPDATER" verify --repository "$RUNNER_TEMP/feed" --root "$TRUSTED_ROOT"
+
+      - name: Remove the signing keys
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - name: Deploy to the bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FEED_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FEED_S3_SECRET_ACCESS_KEY }}
+        run: release/feed.sh push "$RUNNER_TEMP/feed" "$RUNNER_TEMP/feed-state"
+
+      - name: Verify the public feed as a player would
+        run: '"$GDUPDATER" verify --repository "$FEED_URL" --root "$TRUSTED_ROOT"'
