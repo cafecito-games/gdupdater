@@ -236,6 +236,28 @@ func TestCancelInFlight(t *testing.T) {
 	}
 }
 
+// A cancelled HTTP response may end with ordinary EOF. A short local file
+// produces that same result without depending on transport scheduling.
+func TestCancellationAtEOF(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "source"), []byte("partial"), 0600))
+	s, err := repositorySource(dir, true)
+	must(t, err)
+	c := Candidate{source: s, address: s.base + "source", Size: 1024}
+	dest := filepath.Join(dir, "payload")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := c.Download(ctx, dest, func(int64) { cancel() }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation before length check, got %v", err)
+	}
+	if err := c.Download(t.Context(), dest, nil); model.Code(err) != "untrusted" {
+		t.Fatalf("uncancelled short payload: %v", err)
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed download left partial data")
+	}
+}
+
 func TestRotationAndExpiry(t *testing.T) {
 	repo, keys, cache := t.TempDir(), t.TempDir(), t.TempDir()
 	must(t, Init(repo, keys))
