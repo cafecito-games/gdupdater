@@ -3,15 +3,10 @@
   "source_roots": ["."],
   "exclude": [".git/**", ".godot/**", ".gdkit/**"],
   "classifications": [
-    {"pattern": "addons/gdupdater/editor/**", "layer": "editor", "feature": "shared"},
-    {"pattern": "addons/gdupdater/*.gd", "layer": "runtime", "feature": "shared"},
-    {"pattern": "tests/**", "layer": "sample", "feature": "orchard"},
     {"pattern": "*.gd", "layer": "sample", "feature": "orchard"}
   ],
   "dependencies": [
-    {"from_layers": ["editor"], "to_layers": ["editor"], "to_features": ["same"]},
-    {"from_layers": ["runtime"], "to_layers": ["runtime"], "to_features": ["same"]},
-    {"from_layers": ["sample"], "to_layers": ["sample", "runtime"], "to_features": ["same", "shared"]}
+    {"from_layers": ["sample"], "to_layers": ["sample"], "to_features": ["same"]}
   ],
   "test_patterns": ["tests/**"],
   "unclassified": "error"

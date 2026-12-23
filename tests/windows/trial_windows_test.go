@@ -67,6 +67,8 @@ func prepare(t *testing.T) string {
 	}
 	run(t, "go", "build", "-ldflags=-H=windowsgui", "-o", helper, "./helper")
 	assertGUI(t, helper)
+	helperBytes, err := os.ReadFile(helper)
+	must(t, err)
 	run(t, godot, "--headless", "--path", project, "--import")
 	for _, build := range []string{"41", "42", "43"} {
 		dir := filepath.Join(game, "versions", build)
@@ -77,7 +79,7 @@ func prepare(t *testing.T) string {
 		assertGUI(t, exe)
 		_, err := os.Stat(filepath.Join(dir, "Orchard.pck"))
 		must(t, err)
-		must(t, os.Link(helper, filepath.Join(dir, "helper.exe")))
+		must(t, os.WriteFile(filepath.Join(dir, "helper.exe"), helperBytes, 0700))
 		if mesa := os.Getenv("GDUPDATER_MESA"); mesa != "" {
 			must(t, os.CopyFS(dir, os.DirFS(mesa)))
 		}
