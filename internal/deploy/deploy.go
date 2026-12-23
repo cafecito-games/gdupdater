@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,7 +22,7 @@ import (
 	"time"
 
 	"github.com/cafecito-games/gdupdater/internal/feed"
-	"golang.org/x/sys/unix"
+	"github.com/cafecito-games/gdupdater/internal/model"
 )
 
 const timestamp = "metadata/timestamp.json"
@@ -39,16 +38,14 @@ type Options struct {
 	Expected   string
 }
 
-func lock(dir string) (*os.File, error) {
-	f, err := os.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		f.Close()
+// The publisher takes this same lease on the repository, so a deployment
+// never copies a publication that is still being written.
+func lock(dir string) (io.Closer, error) {
+	held, err := feed.Lock(dir)
+	if model.Code(err) == "busy" {
 		return nil, fmt.Errorf("repository or webroot busy: %w", err)
 	}
-	return f, nil
+	return held, err
 }
 
 func digest(data []byte) string {
@@ -73,9 +70,7 @@ func current(root *os.Root) (string, error) {
 func Run(ctx context.Context, o Options) error { return deploy(ctx, o, nil) }
 
 func deploy(ctx context.Context, o Options, afterWrite func(string) error) error {
-	u, err := url.Parse(o.Origin)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" ||
-		u.Fragment != "" || !strings.HasSuffix(o.Origin, "/") {
+	if model.ValidateFeed(o.Origin) != nil {
 		return errors.New("expected an HTTPS distribution URL ending in /")
 	}
 	if o.Expected != "empty" {
