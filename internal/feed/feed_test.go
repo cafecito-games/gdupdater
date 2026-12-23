@@ -608,6 +608,18 @@ func TestRotateRoot(t *testing.T) {
 	}
 	must(t, Verify(t.Context(), repo, bundled))
 
+	// A working copy that lost the newest link must not sign past the gap.
+	link := filepath.Join(repo, "metadata", "4.root.json")
+	held := read(t, link)
+	must(t, os.Remove(link))
+	if err := RotateRoot(repo, keys, false); err == nil {
+		t.Fatal("rotated past a missing root link")
+	}
+	if _, err := os.Stat(filepath.Join(repo, "metadata", "5.root.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("published a root beyond a gap in the chain")
+	}
+	must(t, os.WriteFile(link, held, 0600))
+
 	must(t, os.Remove(filepath.Join(keys, "root.key")))
 	if err := RotateRoot(repo, keys, false); err == nil {
 		t.Fatal("rotated without the root key")
@@ -637,6 +649,13 @@ func TestMinimumBuildIsSticky(t *testing.T) {
 	next.Build++
 	record := []model.Record{fixture(t, root, next, "pears")}
 	must(t, PublishWith(repo, keys, record, Options{Minimum: InheritMinimum}))
+	// Repeating a publication still checks both local archives.
+	damaged := record[0]
+	damaged.Initial = filepath.Join(t.TempDir(), "initial.tar.gz")
+	must(t, os.WriteFile(damaged.Initial, bytes.Repeat([]byte{0}, int(damaged.InitialSize)), 0600))
+	if err := PublishWith(repo, keys, []model.Record{damaged}, Options{Minimum: InheritMinimum, DryRun: true}); err == nil {
+		t.Fatal("repeated publication accepted a damaged initial archive")
+	}
 	if minimum() != 41 {
 		t.Fatalf("inherited minimum %d", minimum())
 	}

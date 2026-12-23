@@ -4,6 +4,7 @@
 package feed
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ed25519"
@@ -333,6 +334,13 @@ func RotateRoot(repository, keys string, dryRun bool) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	} else {
+		// Installed games walk consecutive numbered roots. Never sign past a
+		// link that the repository does not hold, such as one lost before
+		// an interrupted deployment uploaded it.
+		link := filepath.Join(repository, "metadata", fmt.Sprintf("%d.root.json", root.Signed.Version))
+		if held, err := os.ReadFile(link); err != nil || !bytes.Equal(held, rootData) {
+			return fmt.Errorf("repository lacks the trusted root as %s: restore it from the keys directory before rotating again", filepath.Base(link))
+		}
 		root.Signed.Version++
 		root.Signed.Expires = expiry(365)
 		if data, err = sign(p, metadata.ROOT, root); err != nil {
@@ -495,13 +503,19 @@ func (p *publisher) merge(targets map[string]*metadata.TargetFiles, record model
 		if !payload.Equal(*existing) || existing.Custom == nil || json.Unmarshal(*existing.Custom, &original) != nil || original != initial {
 			return errors.New("cannot replace immutable release archives")
 		}
-		// A repeated publication stores nothing, so it needs no local archives.
-		if prior := targets[name]; prior != nil && info.Equal(*prior) {
-			return nil
-		}
 	}
 	if err := model.VerifyFile(record.Initial, record.InitialSize, record.InitialSHA256, io.Discard); err != nil {
 		return fmt.Errorf("initial archive: %w", err)
+	}
+	if existing := targets[r.Package()]; existing != nil {
+		// A repeated publication stores nothing. Both local archives must
+		// still match their record, but the trial extraction can be skipped.
+		if prior := targets[name]; prior != nil && info.Equal(*prior) {
+			if err := model.VerifyFile(record.Payload, record.Size, record.SHA256, io.Discard); err != nil {
+				return fmt.Errorf("payload: %w", err)
+			}
+			return nil
+		}
 	}
 	tmp, err := p.scratch()
 	if err != nil {

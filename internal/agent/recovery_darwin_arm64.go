@@ -254,26 +254,35 @@ func (s *session) supervise() error {
 			_ = os.Remove(s.receipt())
 			_ = os.Remove(s.archive())
 			_ = os.Remove(s.stagedStamp())
-			s.pruneAttempts()
+			// The confirmed game waits only briefly for the lease. Hand it
+			// over before deleting whole applications.
+			stale := s.staleAttempts()
+			_ = s.lease.Close()
+			s.lease = nil
+			for _, attempt := range stale {
+				_ = os.RemoveAll(attempt)
+			}
 			return nil
 		}
 	}
 }
 
-// pruneAttempts keeps only the app replaced by the transaction this
-// supervisor just confirmed. Each older attempt holds a whole application.
-func (s *session) pruneAttempts() {
+// staleAttempts lists every attempt except the one this supervisor just
+// confirmed, which holds the replaced app. Each older attempt holds a whole
+// application. List them under the lease: a later update adds its own.
+func (s *session) staleAttempts() []string {
 	attempts := filepath.Join(s.state, "attempts")
 	entries, err := os.ReadDir(attempts)
 	if err != nil {
-		return
+		return nil
 	}
+	var stale []string
 	for _, entry := range entries {
 		if entry.Name() != s.tx.ID {
-			_ = os.RemoveAll(filepath.Join(attempts, entry.Name()))
+			stale = append(stale, filepath.Join(attempts, entry.Name()))
 		}
 	}
-	_ = model.SyncDir(attempts)
+	return stale
 }
 
 // open -W supervises LaunchServices; its PID is not the game's PID. Bind
