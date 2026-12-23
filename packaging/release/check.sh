@@ -3,6 +3,12 @@
 # SPDX-License-Identifier: MIT
 # Rehearse the release on Linux without touching the development version.
 set -euo pipefail
+# The rehearsal builds committed HEAD, so it would not cover local changes.
+if [[ -n "$(git status --porcelain)" ]]; then
+    echo "Commit or remove local changes before rehearsing a release. HEAD does not include:" >&2
+    git status --short >&2
+    exit 1
+fi
 version=$(task release:version BUMP="${RELEASE_BUMP:-patch}")
 dest="$PWD/dist/$version"
 if [[ -e "$dest" || -L "$dest" ]]; then
@@ -17,7 +23,7 @@ cd "$work"
 go run ./packaging/release stamp "$version"
 task check
 task test:e2e:linux
-task test:editor
+task test:editor:only
 task dist
 task test:dist
 mv -T "dist/$version" "$dest"

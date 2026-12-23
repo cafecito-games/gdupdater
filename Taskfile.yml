@@ -36,11 +36,10 @@ tasks:
       - gofmt -w cmd internal packaging tests
       - sh tests/check-godot.sh --format
   check:
-    desc: Run static checks, focused tests, race detection and the build
+    desc: Run static checks, tests under the race detector, Godot checks and the build
     cmds:
       - test -z "$(gofmt -l cmd internal packaging tests)"
       - task: vet
-      - task: test
       - task: race
       - task: godot
       - task: build
@@ -62,7 +61,7 @@ tasks:
     deps: [build]
     cmds:
       - go vet -tags=e2e ./cmd/... ./internal/... ./tests
-      - go test -v -tags=e2e ./internal/model ./internal/agent ./internal/launch ./internal/bundle ./cmd/gdupdater
+      - go test -v -tags=e2e ./internal/model ./internal/agent ./internal/launch ./internal/bundle ./internal/feed ./internal/deploy ./packaging/release ./cmd/gdupdater
       - mkdir -p out/fixture-tools
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w" -o out/fixture-tools/ ./cmd/gdupdater
       - go build -trimpath -tags=gdupdater_testca -ldflags="-s -w -H=windowsgui" -o out/fixture-tools/ ./cmd/gdupdater-agent ./cmd/gdupdater-boot
@@ -108,6 +107,12 @@ tasks:
     deps: [build]
     cmds:
       - sh tests/check-godot.sh --editor
+  test:editor:only:
+    desc: Run only the editor comparison after task godot has passed on this tree
+    platforms: [linux/amd64]
+    deps: [build]
+    cmds:
+      - sh tests/check-godot.sh --editor-only
   prepare:e2e:macos:
     desc: Assemble isolated Apple Silicon Orchard bundles for publisher signing
     platforms: [darwin/arm64]
