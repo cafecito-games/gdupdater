@@ -1,0 +1,123 @@
+# Publishing a Linux game
+
+Use a fresh working directory outside the repository for publisher inputs.
+The examples use the local CLI from `task build`. It expects the matching
+`gdupdater-boot` and `gdupdater-agent` beside it for prepare. Package, publish,
+renew and verify can run on a machine with just the matching CLI and their
+inputs. No command deploys files or reads a game PCK.
+
+## Disposable starter
+
+From the repository root, use the toolchain in the [README](../README.md).
+For a real feed, first make a separate copy of orchard.toml and set its feed
+to your final HTTPS base ending in a slash. The placeholder here is suitable
+for local package validation. The [automated example](../tests/linux_test.go)
+adds its own isolated HTTPS server and renders all three builds.
+
+```sh
+task build
+cli="$PWD/out/bin/gdupdater"
+work=$(mktemp -d)
+"$cli" version --json
+"$cli" init --repository "$work/repository" --keys "$work/private"
+
+"$GODOT" --headless --path examples/game --import
+for build in 41 42; do
+  # With your project, export the intended game revision for this build.
+  mkdir "$work/export-$build"
+  "$GODOT" --headless --path examples/game --export-release Linux \
+    "$work/export-$build/orchard.x86_64"
+  "$cli" prepare --config orchard.toml --target linux-x86_64 --channel stable \
+    --root "$work/private/root.json" --version 0.6.0 --build "$build" \
+    --input "$work/export-$build" --output "$work/prepared-$build"
+  "$cli" package --input "$work/prepared-$build" --output "$work/packages-$build"
+  "$cli" publish --input "$work/packages-$build" --minimum-build 40 \
+    --repository "$work/repository" --keys "$work/private" --dry-run
+  "$cli" publish --input "$work/packages-$build" --minimum-build 40 \
+    --repository "$work/repository" --keys "$work/private"
+  "$cli" verify --repository "$work/repository" --root "$work/private/root.json"
+done
+```
+
+Remove the disposable directory after inspection. Never distribute the
+private directory. Use `initial.tar.gz` for a first installation. Supply its
+SHA-256 from `record.json` through an independently authenticated channel.
+Players must verify the first download before extraction. The root inside
+that download anchors subsequent verification.
+
+## Command reference
+
+All commands accept `--json` for one machine-readable object on stdout on
+success or stderr on failure. Exit codes are 0 for success, 1 for operation
+failure and 2 for usage errors. Failure objects include command, code and
+message. Run `gdupdater --help` for the complete flags.
+
+| Command | Contract |
+| --- | --- |
+| version | Report the CLI version, host and runtime platform. |
+| init | Create an empty TUF repository and **disposable** Ed25519 keys in separate, empty directories. |
+| prepare | Validate TOML, release inputs, export stamp, executables and root. Copy the export into a new destination. Use --dry-run to validate without writing. |
+| package | Inspect the prepared tree, then create initial.tar.gz, payload.tar.gz and record.json with lengths and SHA-256. Optional --notes is plain text up to 8 KiB. |
+| publish | Check the current signatures, package identity and both artifact digests under a writer lock. Repeat --input for distinct targets. --dry-run checks signers without committing. --minimum-build defaults to 0. |
+| renew | Re-sign online roles without a new game build. Accepts --dry-run. |
+| verify | Use a fresh client, supplied root and either a local repository or an HTTPS base. Verify the current target bytes and extracted identities without launching code. |
+
+Each channel has its own repository and trusted root. A release uses a positive
+build number through 2147483647. Never recycle a number within a game,
+channel and target. A skipped number is fine. A display version may repeat.
+A higher minimum than the installed build marks the candidate as required.
+The minimum may not exceed the candidate. A rollout fix must use a higher
+number even if it brings back the contents of an earlier release. To promote
+a preview, approve the tested export and prepare it for the stable identity
+using the stable root and separate signing authorization.
+
+The Linux entry point must be a regular executable directly in the export
+directory. Retain relative library paths and executable bits. The archive
+limits are 4 GiB compressed, 8 GiB expanded, 4 GiB per file, 32,768 entries,
+1,024 bytes per path and 255 bytes per component. No links, devices, special
+modes or path aliases are allowed. Allow space for the installed game, a
+complete additional extracted version, the compressed download and retained
+older versions. This preview preserves older versions conservatively.
+
+## Hosting and trust
+
+Serve the contents of the repository at the configured HTTPS base. Keep
+`metadata/` and `targets/` separate from the website and initial downloads.
+The native client needs no browser CORS configuration. It follows at most
+three HTTPS redirects within the same origin. Keep intermediate roots,
+versioned metadata and referenced payloads. Never prune on a failed upload.
+
+Serialize all writers to each local and remote repository. Fetch and verify
+the current state. Remember the remote timestamp's generation or ETag.
+Upload immutable target objects first, then all numbered metadata, and check
+their bytes. Publish `metadata/timestamp.json` last using a conditional
+write against the original generation. If a concurrent publisher won,
+discard the proposed timestamp and rebuild from the latest state. Use long
+immutable cache lifetimes for numbered and content-addressed objects and
+revalidate the timestamp on every request. Verify through the public URL
+before changing website links. Keep the previous known-good release available.
+
+```sh
+"$cli" renew --repository "$work/repository" --keys "$work/private"
+"$cli" verify --repository https://downloads.example.org/orchard/stable/ \
+  --root "$work/private/root.json"
+```
+
+The disposable signer uses separate owner-only 32-byte seed files for
+root, targets, snapshot and timestamp. The root lasts 365 days. Online
+roles expire in 30 days, 7 days and 24 hours respectively. Schedule renewal
+well before timestamp expiry even without a release, and alert on failed
+public verification. Keep the root signing key offline. The CLI needs only
+the trusted public root and the three online role keys after initialization.
+The local signer currently supports one Ed25519 key per role.
+
+For production use an independently reviewed TUF provisioning process with
+offline backups, split authority and audited signer access. Protect each
+channel independently. A root rotation needs sequential, consecutively
+numbered roots satisfying the previous and new thresholds. Publish each
+intermediate root permanently, replace the publisher's trusted public root
+and verify with an older client. Revoke a lost online key through a new root
+and re-sign affected roles. Loss of the offline root threshold requires a
+new trusted first installation. Never bootstrap trust from an unknown feed.
+The current CLI exercises client rotation in tests and has no production
+root ceremony or hardware signer integration.

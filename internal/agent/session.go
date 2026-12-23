@@ -30,6 +30,24 @@ type session struct {
 	leave, trial      time.Duration
 }
 
+func (s *session) readPolicy() error {
+	// Local policy can extend or shorten grace periods, never change trust.
+	policy := struct {
+		Leave int `json:"leave_seconds"`
+		Trial int `json:"trial_seconds"`
+	}{30, 90}
+	err := model.Read(filepath.Join(s.state, "policy.json"), &policy)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if policy.Leave < 1 || policy.Leave > 900 || policy.Trial < 1 || policy.Trial > 900 {
+		return errors.New("invalid local grace period")
+	}
+	s.leave = time.Duration(policy.Leave) * time.Second
+	s.trial = time.Duration(policy.Trial) * time.Second
+	return nil
+}
+
 func attach() (*session, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -37,7 +55,7 @@ func attach() (*session, error) {
 	}
 	dir := filepath.Dir(self)
 	game := filepath.Dir(filepath.Dir(dir))
-	s := &session{game: game, state: filepath.Join(game, "state"), root: filepath.Join(dir, "root.json"), pid: os.Getppid(), leave: 30 * time.Second, trial: 90 * time.Second}
+	s := &session{game: game, state: filepath.Join(game, "state"), root: filepath.Join(dir, "root.json"), pid: os.Getppid()}
 	if err := model.Read(filepath.Join(dir, "release.json"), &s.current); err != nil {
 		return nil, err
 	}
@@ -46,6 +64,9 @@ func attach() (*session, error) {
 		return nil, errors.New("invalid installation")
 	}
 	if err := launch.Directory(s.state); err != nil {
+		return nil, err
+	}
+	if err := s.readPolicy(); err != nil {
 		return nil, err
 	}
 	if s.lease, err = launch.Inherited(game); err != nil {
@@ -111,6 +132,9 @@ func (s *session) check(ctx context.Context) (message, error) {
 	if model.Read(filepath.Join(s.state, "staged.json"), &saved) == nil && saved == s.stamp() && s.extract(ctx) == nil {
 		s.ready = true
 		return s.offer("ready"), nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return s.offer("available"), nil
 }

@@ -47,4 +47,7 @@ The [Orchard sample](examples/game) links to the canonical [addon](addons/gdupda
 The updater treats the export's PCK and libraries as opaque files.
 The [example configuration](orchard.toml) uses a placeholder HTTPS feed.
 
+Read the [integration guide and API](docs/runtime.md), [publisher
+instructions](docs/publishing.md) and [native test evidence](docs/validation.md).
+
 Licensed under the [MIT License](LICENSE) by Cafecito Games LLC.

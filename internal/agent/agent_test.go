@@ -31,6 +31,28 @@ func installed(t *testing.T) *session {
 	return s
 }
 
+func TestLocalPolicy(t *testing.T) {
+	s := installed(t)
+	if err := s.readPolicy(); err != nil || s.leave != 30*time.Second || s.trial != 90*time.Second {
+		t.Fatalf("default policy: %v", err)
+	}
+	file := filepath.Join(s.state, "policy.json")
+	for _, policy := range []string{`{"trial_seconds":0}`, `{"leave_seconds":901}`, `{"feed":"https://other/"}`} {
+		if err := os.WriteFile(file, []byte(policy), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s.readPolicy() == nil {
+			t.Fatalf("accepted %s", policy)
+		}
+	}
+	if err := os.WriteFile(file, []byte(`{"trial_seconds":180}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.readPolicy(); err != nil || s.leave != 30*time.Second || s.trial != 180*time.Second {
+		t.Fatal("incorrect override")
+	}
+}
+
 func TestInterruptedTransaction(t *testing.T) {
 	for _, test := range []struct {
 		phase string
