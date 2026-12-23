@@ -133,16 +133,21 @@ template, signing service access or system trust changes.
 
 ```sh
 export GDUPDATER_TEAM_ID='YOURTEAMID'
-export GDUPDATER_MAC_ORCHARD="$HOME/GDUpdater Orchard acceptance"
-mkdir -m 700 "$GDUPDATER_MAC_ORCHARD"
-mkdir -m 700 "$GDUPDATER_MAC_ORCHARD/downloaded"
+mkdir -p "$HOME/Applications"
+export GDUPDATER_MAC_ORCHARD="$(mktemp -d "$HOME/Applications/Orchard acceptance.XXXXXXXX")"
+mkdir -m 700 "$GDUPDATER_MAC_ORCHARD/installed"
+open "$GDUPDATER_MAC_ORCHARD/installed"
 ```
 
 Download the public artifact in a browser and use Finder to extract it.
 Arrange it as shown above under `$GDUPDATER_MAC_ORCHARD/handoff/`.
 Keep the original `handoff/initial.zip` intact. In Finder expand the
-browser-delivered `initial.zip` and move its `Orchard.app` to
-`$GDUPDATER_MAC_ORCHARD/downloaded/Orchard.app`. Check for a real quarantine
+browser-delivered `initial.zip`. **Drag Orchard.app itself** to the open
+`installed` folder in Finder. Leave it closed. The harness updates that
+disposable application in place. Use only the dedicated signed Orchard
+fixture. A scripted move or a subsequent copy can result in a read-only
+[translocated launch](https://developer.apple.com/documentation/fileprovider/nsfileprovidererror/providertranslocated).
+Check for a real quarantine
 attribute with `xattr -p com.apple.quarantine` on that app. If it is absent,
 download the original build 41 ZIP directly through an approved browser
 delivery path. Never create, strip or edit quarantine attributes for a test.
@@ -150,7 +155,7 @@ delivery path. Never create, strip or edit quarantine attributes for a test.
 For a local run with no `handoff/` directory, the harness can also generate
 a temporary handoff from the numbered signed apps, `seed/` and `keys/`.
 This path still requires the browser-downloaded quarantined build 41 in
-`downloaded/`. Observe Gatekeeper in the interactive session. Stop if macOS
+`installed/`. Observe Gatekeeper in the interactive session. Stop if macOS
 blocks or translocates the test application.
 
 ```sh
@@ -164,9 +169,9 @@ the signed timestamp, snapshot and targets versions 2, 3 and 4 for builds
 against independently verified payloads, including the initial ZIP and
 retained apps. Each transition serves only verified repository objects
 from a disposable directory over loopback HTTPS. The CLI independently
-verifies each transition. Only the first game is opened by the harness.
-The agent must launch all subsequent games
-through LaunchServices. Each update runs with the origin unavailable after
+verifies each transition. During automatic updates and recovery, only the
+first game is opened by the harness. The agent must launch each subsequent
+game through Launch Services. Each update runs with the origin unavailable after
 handoff. The test requires zero requests during activation and recovery.
 
 Expected evidence is a rendered and confirmed 41, a rendered and confirmed
@@ -185,6 +190,7 @@ error without altering signed code or corrupting the runtime.
 Success removes the temporary run, its installation-specific support state,
 and the harness's own `run/` and `save.txt` in
 `~/Library/Application Support/org.example.gdupdater.SignedOrchard/`.
+The disposable `installed/Orchard.app` remains at build 42 for inspection.
 Failure preserves evidence. Close the fixture normally, inspect its
 `run/events.jsonl` and the transaction under
 `~/Library/Application Support/GDUpdater/org.example.gdupdater.SignedOrchard/stable/`,

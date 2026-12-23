@@ -17,7 +17,7 @@ Godot editor. Keep production signing credentials away from the fixtures.
 | --- | --- | --- |
 | Linux x86-64 | Folder in a tar.gz | Signed update, offline reopen and rollback with embedded and external PCKs |
 | Windows x86-64 | Folder in a ZIP | Signed GUI update, native DLL replacement and rollback from a Unicode path |
-| macOS arm64 | Application bundle in a ZIP | APFS exchange, process supervision and recovery probes. Developer ID, notarization and Gatekeeper acceptance remain open. |
+| macOS arm64 | Application bundle in a ZIP | Developer ID, notarization, quarantined launch and APFS recovery probes. Full in-game update and rollback pending. |
 
 [Install with GPM or manually](docs/install.md) · [Configure the editor](docs/editor.md) ·
 [Integrate the runtime](docs/runtime.md) · [Publish](docs/publishing.md) ·

@@ -121,9 +121,12 @@ files require custom executable permissions.
 
 ## macOS preview
 
-**Developer ID signing, notarization, Gatekeeper launch and recovery remain
-pending native acceptance.** The following workflow describes the implemented
-packaging checks and the publisher steps still required.
+The [native checks](validation.md) cover Developer ID signing, notarization,
+packaging and a quarantined bundle exchange. The full in-game Mac update
+and rollback remain under test. Have players drag the expanded application
+in Finder to a writable local installation, such as `~/Applications`.
+macOS can [translocate a downloaded app](https://developer.apple.com/documentation/fileprovider/nsfileprovidererror/providertranslocated)
+to a read-only location. In that case, offer to move or reinstall it.
 
 Export a fresh, unsealed `Orchard.app` beside the export stamp. Keep the
 bundle identifier equal to `game_id`, and keep the name equal to the TOML

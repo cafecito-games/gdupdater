@@ -48,6 +48,9 @@ func failure(err error) message {
 		"launch_failed":   "The new game failed to start. Use the previous installation.",
 		"handoff_timeout": "The game stayed open. Restart was cancelled.",
 	}[code]
+	if code == "not_writable" && model.Target == model.MacOS {
+		text = "Quit the game, drag the app in Finder to a writable folder such as ~/Applications, then reopen it."
+	}
 	if text == "" {
 		text = "The update helper could not complete this operation."
 	}

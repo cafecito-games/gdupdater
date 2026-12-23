@@ -46,6 +46,14 @@ func macSession(t *testing.T) *session {
 	return s
 }
 
+func TestMacRelocationAdvice(t *testing.T) {
+	reply := failure(model.Error("not_writable", os.ErrPermission))
+	advice, _ := reply["message"].(string)
+	if reply["code"] != "not_writable" || !strings.Contains(advice, "Finder") || !strings.Contains(advice, "~/Applications") {
+		t.Fatalf("missing Finder installation guidance: %v", reply)
+	}
+}
+
 func TestMacSupportAndRetention(t *testing.T) {
 	s := macSession(t)
 	other := s.current

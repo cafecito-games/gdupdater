@@ -82,7 +82,7 @@ release during an active session. Recheck the safe point before authorizing.
 | incompatible | Reinstall matching components from the publisher. |
 | invalid_package | Request a corrected build. |
 | no_space | Free local disk space. |
-| not_writable | Move the whole game to a user-owned local directory. |
+| not_writable | Move the whole game to a user-owned local directory. On macOS, quit and drag the app itself in Finder to `~/Applications`, then reopen it. |
 | helper_failed | Relaunch the game or reinstall if the helper is missing. |
 | handoff_timeout | The game stayed open too long. Retry at a safe point. |
 | launch_failed | Use the retained confirmed build and contact the publisher. |

@@ -57,8 +57,23 @@ restoration. It does not contact a feed.
 On Apple Silicon running macOS 26.5.2 with Go 1.26.2, all three
 `go test -v -count=1 ./internal/macbundle` tests passed. Two populated test
 directories on local APFS exchanged paths and exchanged back. The trust
-checks rejected unsigned apps. This leaves the Developer ID, notarization,
-quarantine and Gatekeeper tests open. See [the Mac procedure](../tests/macos/README.md).
+checks rejected unsigned apps. See [the Mac procedure](../tests/macos/README.md).
+
+The [protected signing run](https://github.com/cafecito-games/gdupdater/actions/runs/51389223948)
+signed five Orchard test applications using Developer ID. Apple accepted
+the notarization submission. The job stapled and validated each ticket,
+assessed the applications and independently verified the three signed
+publisher snapshots. The [subsequent Mac CI run](https://github.com/cafecito-games/gdupdater/actions/runs/51392106591)
+tested the new command-line importer with a temporary identity.
+
+The initial app and both exchange probes were served from a temporary
+loopback origin on the Mac and downloaded in a browser. Archive Utility
+preserved quarantine. All three passed signature, stapling and system
+execution policy checks. The exchange test rendered **41 → 42 → 41** at
+the same path, including termination of the child immediately after
+the exchange. The full game opened and rendered 41 from a translocated
+path after a scripted move. The helper returned `not_writable` and left
+the installation unchanged.
 
 The [Apple Silicon job](https://github.com/cafecito-games/gdupdater/actions/runs/51385045153)
 runs Go checks with no signing credentials. A separate desktop probe on a

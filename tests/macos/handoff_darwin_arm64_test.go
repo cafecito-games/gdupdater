@@ -249,7 +249,7 @@ func advance(t *testing.T, source, dest string, root []byte, id macbundle.Identi
 	tmp := filepath.Join(dest, "next-timestamp")
 	writePublic(t, dest, "next-timestamp", stampBytes)
 	require(t, model.Replace(tmp, filepath.Join(published, "metadata/timestamp.json")))
-	t.Logf("verified Orchard %d snapshot %d and payload sha256=%x", build, version, payload.Hashes["sha256"])
+	t.Logf("verified Orchard %d snapshot %d and payload sha256=%s", build, version, hex.EncodeToString(payload.Hashes["sha256"]))
 }
 
 // TestExportMacHandoff assembles the public artifact without launching a game.

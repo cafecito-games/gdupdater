@@ -144,10 +144,9 @@ func TestSignedMacOrchard(t *testing.T) {
 	} else {
 		require(t, err)
 	}
-	app := filepath.Join(runDir, "Orchard.app")
-	downloaded := filepath.Join(dir, "downloaded/Orchard.app")
-	run(t, "/usr/bin/xattr", "-p", "com.apple.quarantine", downloaded)
-	run(t, "/usr/bin/ditto", "--qtn", downloaded, app)
+	// Exercise the exact copy installed by the player. Making another copy
+	// after Finder installation can trigger a new read-only translocation.
+	app := filepath.Join(dir, "installed/Orchard.app")
 	run(t, "/usr/bin/xattr", "-p", "com.apple.quarantine", app)
 	require(t, macbundle.CheckLocation(app))
 	root := sealedRoot(t, app, id, 41)
