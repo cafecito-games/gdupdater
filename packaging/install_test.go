@@ -7,6 +7,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,7 +20,46 @@ import (
 	"testing"
 
 	"github.com/cafecito-games/gdupdater/internal/model"
+	"github.com/pelletier/go-toml/v2"
 )
+
+// TestReleaseIndex also checks slices not selected by the local GPM host.
+func TestReleaseIndex(t *testing.T) {
+	dist := filepath.Join("..", "dist", model.Version)
+	var index struct {
+		Format        int
+		Name, Version string
+		Slices        map[string]struct {
+			File, SHA256 string
+			Size         int
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dist, "gpm-index.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := toml.Unmarshal(data, &index); err != nil {
+		t.Fatal(err)
+	}
+	platforms := []string{"core", "linux.x86_64", "windows.x86_64", "macos.arm64"}
+	if index.Format != 1 || index.Name != "gdupdater" || index.Version != model.Version || len(index.Slices) != len(platforms) {
+		t.Fatalf("unexpected GPM index for %s: %+v", model.Version, index)
+	}
+	for _, platform := range platforms {
+		slice := index.Slices[platform]
+		if slice.File != prefix+platform+".zip" {
+			t.Fatalf("wrong %s slice name %q", platform, slice.File)
+		}
+		archive, err := os.ReadFile(filepath.Join(dist, slice.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(archive)
+		if slice.Size != len(archive) || slice.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Fatalf("wrong size or digest for %s", slice.File)
+		}
+	}
+}
 
 func TestDistribution(t *testing.T) {
 	dist, err := filepath.Abs(filepath.Join("..", "dist", model.Version))

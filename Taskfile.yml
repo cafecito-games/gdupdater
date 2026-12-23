@@ -88,6 +88,20 @@ tasks:
     platforms: [linux/amd64]
     cmds:
       - xvfb-run -a go test -tags=distribution -v -count=1 ./packaging
+  release:version:
+    desc: Calculate the next stable version from local tags (BUMP=patch, minor or major)
+    silent: true
+    env:
+      RELEASE_BUMP: '{{.BUMP | default "patch"}}'
+    cmds:
+      - set -o pipefail; git tag --list 'v*' | go run ./packaging/release next "$RELEASE_BUMP"
+  release:check:
+    desc: Build and verify a release from committed HEAD without creating a tag
+    platforms: [linux/amd64]
+    env:
+      RELEASE_BUMP: '{{.BUMP | default "patch"}}'
+    cmds:
+      - bash packaging/release/check.sh
   test:editor:
     desc: Compare the real release panel and pinned CLI on the same Godot export
     platforms: [linux/amd64]

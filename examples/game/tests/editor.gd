@@ -36,12 +36,19 @@ func _run() -> void:
 	await _done()
 	assert(_button("Register").disabled)
 	await _setup_checks(original)
+	var config: ConfigFile = ConfigFile.new()
+	assert(config.load("res://addons/gdupdater/plugin.cfg") == OK)
+	var version: String = str(config.get_value("plugin", "version", ""))
+	assert(not version.strip_edges().is_empty())
+	var status: Label = _panel.find_child("ToolStatus", true, false) as Label
 	if _fixture.is_empty():
-		var status: Label = _panel.find_child("ToolStatus", true, false) as Label
-		assert("Reinstall" in status.text and "0.1.0-dev" in status.text)
+		assert(status.text.begins_with("GDUpdater needs CLI %s for " % version))
+		assert("Reinstall" in status.text)
 		assert(_button("check_prepare").disabled and not _button("ReviewSetup").disabled)
 		await _register_checks()
 	else:
+		await _done()
+		assert(status.text.begins_with("GDUpdater %s  •  " % version))
 		await _release_checks()
 	var registered: String = str(ProjectSettings.get_setting("autoload/GameUpdater"))
 	assert(registered.begins_with("*"))
@@ -151,7 +158,6 @@ func _register_checks() -> void:
 
 
 func _release_checks() -> void:
-	await _done()
 	_field("Config", _fixture.path_join("orchard.toml"))
 	_field("Export", _fixture.path_join("export"))
 	_field("Root", _fixture.path_join("keys/root.json"))

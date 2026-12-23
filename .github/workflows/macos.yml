@@ -1,5 +1,10 @@
 name: Apple Silicon native checks
 on:
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        required: true
   workflow_dispatch:
   push:
     branches: [main]
@@ -21,6 +26,12 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.x'
+      - name: Set the release version in this checkout
+        if: inputs.release_version != ''
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: go run ./packaging/release stamp "$RELEASE_VERSION"
       - name: Exercise APFS exchange, process handles and interrupted transactions
         run: |
           test "$(uname -m)" = arm64

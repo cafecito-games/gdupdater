@@ -11,6 +11,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 project="$work/project"
 addon=addons/gdupdater
+version=$(sed -n 's/^version="\([^"[:space:]]*\)"$/\1/p' "$addon/plugin.cfg")
+if [ -z "$version" ]; then
+    echo "Expected a nonempty version in $addon/plugin.cfg" >&2
+    exit 1
+fi
 mkdir -p "$project/$addon" "$project/tests"
 cp -R examples/game/.gdkit "$project"
 cp examples/game/project.godot examples/game/export_presets.cfg examples/game/fruit.txt examples/game/icon.png \
@@ -63,7 +68,7 @@ for preset in Linux Windows macOS; do
     if [ "$preset" = macOS ]; then target=macos-arm64; fi
     mkdir "$work/$preset"
     run_godot --export-pack "$preset" "$work/$preset/direct.pck"
-    printf '{"preset":"%s","target":"%s","version":"0.1.0-dev"}\n' "$preset" "$target" |
+    printf '{"preset":"%s","target":"%s","version":"%s"}\n' "$preset" "$target" "$version" |
         cmp - "$work/$preset/gdupdater-export.json"
 done
 sed -i 's/^custom_features=.*/custom_features=""/' "$project/export_presets.cfg"
