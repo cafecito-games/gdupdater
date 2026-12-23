@@ -47,6 +47,7 @@ var _closing_pid: int
 var _connected: bool
 var _confirm_pending: bool
 var _confirmed: bool
+var _suppressed_build: int
 var _sequence: int
 var _operation: String
 var _request: String
@@ -115,6 +116,11 @@ func is_enabled() -> bool:
 ## The current local build number, or zero when updates are disabled.
 func get_build() -> int:
 	return _identity["build"] if is_enabled() else 0
+
+
+## Return the failed build suppressed by the last successful check, or zero.
+func get_suppressed_build() -> int:
+	return _suppressed_build
 
 
 ## Acknowledge once, after the first usable screen and essential resources load.
@@ -350,6 +356,13 @@ func _handle_event(event: String, fields: Dictionary[String, Variant]) -> void:
 		_finish(_safe_state)
 		cancelled.emit()
 	elif event == "up_to_date" and _request == "check":
+		if (
+				fields.has("suppressed_build")
+				and not _whole_number(fields["suppressed_build"], get_build() + 1, 2147483647)
+		):
+			_disconnect_helper()
+			return
+		_suppressed_build = fields.get("suppressed_build", 0)
 		_release = null
 		_finish(State.IDLE)
 		up_to_date.emit()
@@ -373,6 +386,7 @@ func _accept_release(event: String, fields: Dictionary[String, Variant]) -> void
 	):
 		_disconnect_helper()
 		return
+	_suppressed_build = 0
 	_release = GDUpdateRelease.new(fields)
 	if event == "available":
 		_finish(State.AVAILABLE)

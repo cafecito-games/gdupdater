@@ -28,7 +28,11 @@ func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _
 		target = "linux-x86_64"
 	else:
 		return
-	if not preset.get_custom_features().split(",").has("gdupdater_direct"):
+	var direct: bool = false
+	for feature: String in preset.get_custom_features().split(","):
+		if feature.strip_edges() == "gdupdater_direct":
+			direct = true
+	if not direct:
 		return
 	var config: ConfigFile = ConfigFile.new()
 	if config.load("res://addons/gdupdater/plugin.cfg") != OK:
@@ -48,5 +52,10 @@ func _export_begin(features: PackedStringArray, _is_debug: bool, path: String, _
 
 
 func _export_file(path: String, _type: String, _features: PackedStringArray) -> void:
-	if path.begins_with("res://addons/gdupdater/editor/"):
+	var relative: String = path.trim_prefix("res://addons/gdupdater/")
+	if (
+			relative.begins_with("editor/")
+			or relative.begins_with("bin/")
+			or relative in ["plugin.cfg", "gdupdater", "gdupdater.cmd"]
+	):
 		skip()

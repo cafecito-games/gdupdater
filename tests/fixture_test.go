@@ -62,7 +62,7 @@ func (f *fixture) run(name string, args ...string) string {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = f.dir
-	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+f.ca)
+	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+f.ca, "XDG_CONFIG_HOME="+f.path("editor/config"), "XDG_CACHE_HOME="+f.path("editor/cache"))
 	out, err := cmd.CombinedOutput()
 	if err != nil || bytes.Contains(out, []byte("SCRIPT ERROR")) || bytes.Contains(out, []byte("ERROR:")) {
 		f.record("%s %s failed (%v)", filepath.Base(name), args[0], err)

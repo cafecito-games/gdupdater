@@ -1,4 +1,4 @@
-# Publishing a Linux or Windows game
+# Publishing a desktop game
 
 Use a fresh working directory outside the repository for publisher inputs.
 The examples use the local CLI from `task build`. It expects the matching
@@ -119,6 +119,59 @@ When creating a Linux archive on Windows, the packager restores executable
 bits for the launcher, helper and game. Package on Linux when additional
 files require custom executable permissions.
 
+## macOS preview
+
+**Developer ID signing, notarization, Gatekeeper launch and recovery remain
+pending native acceptance.** The following workflow describes the implemented
+packaging checks and the publisher steps still required.
+
+Export a fresh, unsealed `Orchard.app` beside the export stamp. Keep the
+bundle identifier equal to `game_id`, and keep the name equal to the TOML
+`name` plus `.app`. Configure the Apple Developer Team ID in the target.
+Replace the example value with the actual ten-character ID.
+
+```toml
+[targets.macos-arm64]
+publisher = "A123456789"
+```
+
+The CLI reads `CFBundleExecutable` from the XML or binary Info.plist. If you
+specify `entrypoint`, it must match. The executable may be arm64 or universal
+with an arm64 slice. Use a Mac or Linux host for prepare. When cross-exporting,
+install the matching `macos-arm64/gdupdater-agent` and `runtime.json` as in
+the layout above. The native app keeps its own icon and executable.
+
+```sh
+"$cli" prepare --config orchard.toml --target macos-arm64 --channel stable \
+  --root "$work/private/root.json" --version 0.6.0 --build 42 \
+  --input "$work/export-42" --output "$work/prepared-42"
+```
+
+Prepare adds `Contents/Helpers/gdupdater-agent` and the public release
+metadata in `Contents/Resources/gdupdater/`. On an Apple Silicon Mac, sign
+nested code first, including the helper and frameworks. Sign the complete
+prepared app with the expected Developer ID Application identity and
+entitlements, notarize it and staple the ticket. Follow [Apple's notarization
+workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/).
+Never remove quarantine or change the sealed app after signing.
+
+Run `package` on Apple Silicon macOS. The CLI verifies the application and
+its nested signatures, Developer ID, Team ID and host security assessment
+before archiving. It checks the extracted copy again before emitting
+identical `initial.zip` and `payload.zip` files. The ZIP contains one app
+with its executable bits and contents intact. Only relative framework links
+under `Contents/Frameworks/` are supported. They must stay inside the framework,
+have no parent traversal and resolve without cycles. Resource forks and
+Finder metadata are outside the format. Apple also
+[disallows these on signed bundles](https://developer.apple.com/library/archive/qa/qa1940/_index.html).
+
+On a non-Apple publisher, `publish` and `verify` can inspect the package,
+release identity and TUF integrity. They cannot enforce Developer ID,
+notarization or Gatekeeper. `macos_trust` reports
+`not_assessed_on_this_host` for those verifications. A Windows publisher may
+also lack the ability to recreate POSIX framework links. Use a Mac to
+verify Apple platform trust before promoting a release.
+
 ## Command reference
 
 All commands accept `--json` for one machine-readable object on stdout on
@@ -138,7 +191,7 @@ contents out of the environment, project settings, game and repository.
 | version | Report the CLI version, host and runtime platform. |
 | init | Create an empty TUF repository and **disposable** Ed25519 keys in separate, empty directories. |
 | prepare | Validate TOML, release inputs, export stamp, executables and root. Copy the export into a new destination. Use --dry-run to validate without writing. |
-| package | Inspect the prepared tree and create initial.tar.gz and payload.tar.gz for Linux or initial.zip and payload.zip for Windows. Write record.json with lengths and SHA-256 alongside the archives. Optional --notes is plain text up to 8 KiB. |
+| package | Inspect the prepared tree and create initial.tar.gz and payload.tar.gz for Linux or initial.zip and payload.zip for Windows or macOS. Write record.json with lengths and SHA-256 alongside the archives. Optional --notes is plain text up to 8 KiB. |
 | publish | Check the current signatures, package identity and both artifact digests under a writer lock. Repeat --input for distinct targets. --dry-run checks signers without committing. --minimum-build defaults to 0. |
 | renew | Re-sign online roles without a new game build. Accepts --dry-run. |
 | verify | Use a fresh client, supplied root and either a local repository or an HTTPS base. Verify the current target bytes and extracted identities without launching code. |
@@ -155,8 +208,9 @@ using the stable root and separate signing authorization.
 The Linux entry point must be a regular executable directly in the export
 directory. Retain relative library paths and executable bits. The archive
 limits are 4 GiB compressed, 8 GiB expanded, 4 GiB per file, 32,768 entries,
-1,024 bytes per path and 255 bytes per component. No links, devices, special
-modes or path aliases are allowed. Allow space for the installed game, a
+1,024 bytes per path and 255 bytes per component. Apart from macOS framework
+links, no links, devices, special modes or path aliases are allowed.
+Allow space for the installed game, a
 complete additional extracted version, the compressed download and retained
 older versions. This preview preserves older versions conservatively.
 

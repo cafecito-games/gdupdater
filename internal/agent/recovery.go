@@ -94,6 +94,13 @@ func (s *session) reconcile() error {
 			return nil
 		}
 		if t.Phase == "trial" {
+			// A crash may have separated the selector write from the final
+			// journal write. Both the selector and its acknowledgment must
+			// be durable before we finish that interrupted commit.
+			var receipt acknowledgement
+			if t.PID <= 1 || model.Read(s.receipt(), &receipt) != nil || receipt != t.ack() {
+				return invalidState
+			}
 			return s.save("confirmed")
 		}
 		return invalidState
@@ -137,7 +144,7 @@ func (s *session) confirm(ctx context.Context) error {
 	if s.tx.Phase != "trial" {
 		return nil
 	}
-	if s.tx.PID != s.pid {
+	if s.pid <= 1 || s.tx.PID != s.pid {
 		return invalidState
 	}
 	return s.acknowledge(ctx)
@@ -160,6 +167,11 @@ func (s *session) supervise() error {
 		}
 		return model.Error("handoff_timeout", errors.New("old process is still alive"))
 	}
+	return s.activate()
+}
+
+// activate requires the old game to have exited with the lease still held.
+func (s *session) activate() error {
 	if err := s.save("starting"); err != nil {
 		return err
 	}
@@ -174,6 +186,12 @@ func (s *session) supervise() error {
 	if err := model.SyncDir(filepath.Dir(dest)); err != nil {
 		return s.restore("sync_failed")
 	}
+	return s.superviseTrial()
+}
+
+// superviseTrial starts an installed candidate exactly once. Only the
+// matching live candidate may advance the ordinary launch selector.
+func (s *session) superviseTrial() error {
 	next := s.selected.Release.Selector()
 	child, err := s.start(next)
 	if err != nil {

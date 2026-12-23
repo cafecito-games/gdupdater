@@ -135,7 +135,7 @@ func TestSignedOrchard(t *testing.T) {
 	must(t, json.Unmarshal(buf, &journal))
 	f.assert(journal.Reason == "exit_23_before_confirmation", "failure reason %q", journal.Reason)
 	f.command("check")
-	f.expect(42, "up_to_date")
+	f.assert(f.expect(42, "up_to_date").Candidate == 43, "expected suppression of failed build 43")
 	time.Sleep(400 * time.Millisecond)
 	f.alive(restored)
 	f.command("quit")

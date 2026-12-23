@@ -66,6 +66,12 @@ func TestInterruptedTransaction(t *testing.T) {
 		t.Run(test.phase+"-"+test.want, func(t *testing.T) {
 			s := installed(t)
 			s.tx = transaction{Protocol: 1, ID: "attempt", Previous: s.current.Selector(), Next: 42, Digest: strings.Repeat("a", 64)}
+			if test.phase == "trial" && test.build == 42 {
+				s.tx.PID = os.Getpid()
+				if err := model.Write(s.receipt(), s.tx.ack()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := s.save(test.phase); err != nil {
 				t.Fatal(err)
 			}

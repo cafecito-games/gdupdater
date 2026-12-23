@@ -31,7 +31,7 @@ func _ready() -> void:
 	GameUpdater.update_ready.connect(_on_release.bind("ready"))
 	GameUpdater.failed.connect(_on_failure)
 	GameUpdater.cancelled.connect(_record.bind("cancelled"))
-	GameUpdater.up_to_date.connect(_record.bind("up_to_date"))
+	GameUpdater.up_to_date.connect(_on_current)
 	GameUpdater.recovered.connect(_on_recovered)
 	GameUpdater.handoff_ready.connect(_on_handoff)
 	# A hosted Windows desktop can minimize the game before its first frame.
@@ -84,6 +84,10 @@ func _on_progress(received: int, total: int) -> void:
 
 func _on_failure(problem: GDUpdateError) -> void:
 	_record("failed", { "code": problem.code })
+
+
+func _on_current() -> void:
+	_record("up_to_date", { "candidate": GameUpdater.get_suppressed_build() })
 
 
 func _on_recovered(broken: int, restored: int) -> void:

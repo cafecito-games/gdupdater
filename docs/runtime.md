@@ -39,6 +39,7 @@ points. Background operations complete through main-thread signals.
 | Method | Purpose |
 | --- | --- |
 | `is_enabled() -> bool` | Check whether this export is prepared and enabled. |
+| `get_suppressed_build() -> int` | On `up_to_date`, identify a failed release withheld by the last successful check. Zero means no release was suppressed. |
 | `get_build() -> int` | Get the local build number, or 0 while disabled. |
 | `confirm_startup() -> void` | Call once after essential resources, extensions and the first usable frame. Idempotent and independent of login and network availability. |
 | `check_for_updates() -> void` | Refresh signed metadata and select a candidate. |

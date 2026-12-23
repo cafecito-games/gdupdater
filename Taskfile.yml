@@ -33,12 +33,12 @@ tasks:
   format:
     desc: Format Go and GDScript sources
     cmds:
-      - gofmt -w cmd internal tests
+      - gofmt -w cmd internal packaging tests
       - sh tests/check-godot.sh --format
   check:
     desc: Run static checks, focused tests, race detection and the build
     cmds:
-      - test -z "$(gofmt -l cmd internal tests)"
+      - test -z "$(gofmt -l cmd internal packaging tests)"
       - task: vet
       - task: test
       - task: race
@@ -78,3 +78,14 @@ tasks:
     platforms: [linux/amd64]
     cmds:
       - go run ./packaging
+  test:dist:
+    desc: Install and check both manual and gpm archives from task dist
+    platforms: [linux/amd64]
+    cmds:
+      - xvfb-run -a go test -tags=distribution -v -count=1 ./packaging
+  test:editor:
+    desc: Compare the real release panel and pinned CLI on the same Godot export
+    platforms: [linux/amd64]
+    deps: [build]
+    cmds:
+      - sh tests/check-godot.sh --editor

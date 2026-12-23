@@ -23,6 +23,11 @@ func (s *session) identity() macbundle.Identity {
 // An ordinary game owns the installation lease. Only the just-launched trial
 // may send its receipt while the previous build's helper still holds it.
 func (s *session) reconcile() error {
+	if s.state == "" {
+		if err := s.prepareState(); err != nil {
+			return err
+		}
+	}
 	err := s.lock()
 	if err != nil && !errors.Is(err, unix.EWOULDBLOCK) {
 		return err
@@ -76,6 +81,7 @@ func (s *session) confirm(ctx context.Context) error {
 	if os.Getppid() != s.pid || s.lease != nil || os.Getenv(trialEnv) != s.tx.ID {
 		return invalidState
 	}
+	trial := s.tx
 	if err := s.acknowledge(ctx); err != nil {
 		return err
 	}
@@ -83,6 +89,11 @@ func (s *session) confirm(ctx context.Context) error {
 	// operations are accepted by this helper until the lease changes hands.
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
+	defer func() {
+		if s.lease == nil {
+			s.tx = trial
+		}
+	}()
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -135,19 +146,27 @@ func (s *session) retainPath() (string, error) {
 	if len(entries) != 1 || !entries[0].IsDir() || filepath.Ext(entries[0].Name()) != ".app" {
 		return "", invalidState
 	}
-	dest := filepath.Join(s.state, "attempts", s.tx.ID, "previous")
-	if err := os.MkdirAll(dest, 0700); err != nil {
+	attempts := filepath.Join(s.state, "attempts")
+	if err := os.Mkdir(attempts, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
-	resolved, err := filepath.EvalSymlinks(dest)
-	if err != nil || resolved != dest {
+	resolved, err := filepath.EvalSymlinks(attempts)
+	if err != nil || resolved != attempts {
 		return "", invalidState
+	}
+	attempt := filepath.Join(attempts, s.tx.ID)
+	if err := os.Mkdir(attempt, 0700); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(attempt, "previous")
+	if err := os.Mkdir(dest, 0700); err != nil {
+		return "", err
 	}
 	app := filepath.Join(dest, filepath.Base(s.game))
 	if err := unix.RenamexNp(filepath.Join(s.stage(), entries[0].Name()), app, unix.RENAME_EXCL|unix.RENAME_NOFOLLOW_ANY); err != nil {
 		return "", err
 	}
-	for _, dir := range []string{dest, filepath.Dir(dest), filepath.Dir(filepath.Dir(dest)), s.state} {
+	for _, dir := range []string{dest, attempt, attempts, s.state} {
 		if err := model.SyncDir(dir); err != nil {
 			return "", err
 		}
@@ -175,11 +194,20 @@ func (s *session) supervise() error {
 	if err := appProcess(s.game, s.current, 0); err != nil {
 		return err
 	}
+	if r, err := applicationRelease(s.game); err != nil || r != s.current {
+		return invalidState
+	}
+	if r, err := applicationRelease(retained); err != nil || r != s.selected.Release {
+		return s.restoreApp("candidate_changed", "")
+	}
 	if err := macbundle.Exchange(s.game, retained, s.identity()); err != nil {
 		if errors.Is(err, macbundle.ErrExchanged) {
 			return err
 		}
 		return s.restoreApp("exchange_failed", "")
+	}
+	if r, err := applicationRelease(s.game); err != nil || r != s.selected.Release {
+		return s.restoreApp("candidate_changed", retained)
 	}
 	s.tx.Deadline = time.Now().Add(s.trial).UnixMilli()
 	if err := s.save("trial"); err != nil {

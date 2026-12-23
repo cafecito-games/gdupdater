@@ -81,7 +81,10 @@ func (s *session) check(ctx context.Context) (message, error) {
 	}
 	s.selected = nil
 	s.ready = false
-	if c.Release.Build == s.current.Build || (s.tx.failed() && s.tx.Next == c.Release.Build && s.tx.Digest == c.SHA256) {
+	if s.tx.failed() && s.tx.Next == c.Release.Build && s.tx.Digest == c.SHA256 {
+		return message{"event": "up_to_date", "suppressed_build": s.tx.Next}, nil
+	}
+	if c.Release.Build == s.current.Build {
 		return event("up_to_date"), nil
 	}
 	s.selected = c

@@ -88,7 +88,11 @@ func _show_cancelled() -> void:
 
 
 func _show_current() -> void:
-	_status.text = "You're up to date"
+	var suppressed: int = GameUpdater.get_suppressed_build()
+	if suppressed > 0:
+		_status.text = "Skipping build %d after a failed start." % suppressed
+	else:
+		_status.text = "You're up to date"
 
 
 func _show_recovery(broken: int, restored: int) -> void:

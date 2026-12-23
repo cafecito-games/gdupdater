@@ -4,11 +4,35 @@
 package agent
 
 import (
-	"golang.org/x/sys/unix"
+	"os"
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/cafecito-games/gdupdater/internal/model"
+	"golang.org/x/sys/unix"
 )
+
+func pinTestParent(t *testing.T, s *session) {
+	t.Helper()
+	fd, err := unix.PidfdOpen(s.pid, 0)
+	requireOK(t, err)
+	s.parentFD = fd
+	t.Cleanup(func() { unix.Close(fd) })
+}
+
+func TestUnwritableJournal(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write through ordinary permission bits")
+	}
+	s := fixture(t, false)
+	requireOK(t, os.Chmod(s.state, 0500))
+	defer os.Chmod(s.state, 0700)
+	if err := s.begin(t.Context()); model.Code(err) != "not_writable" {
+		t.Fatalf("journal denial: %v", err)
+	}
+	checkRestart(t, s, 41, "")
+}
 
 func TestWaitForRealExit(t *testing.T) {
 	s := installed(t)

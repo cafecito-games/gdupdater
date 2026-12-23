@@ -53,27 +53,33 @@ func attach() (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	state, err := supportDir(home, app, current)
-	if err != nil {
-		return nil, model.Error("not_writable", err)
-	}
-	s := &session{game: app, root: filepath.Join(resources(app), "root.json"), state: state, current: current, pid: os.Getppid()}
-	if err := s.readPolicy(); err != nil {
-		return nil, err
-	}
+	s := &session{game: app, root: filepath.Join(resources(app), "root.json"), current: current, pid: os.Getppid()}
 	s.parentFD, err = watchExit(s.pid)
 	if err != nil {
 		return nil, err
 	}
-	if appProcess(app, current, s.pid) != nil || os.Getppid() != s.pid {
+	if os.Getppid() != s.pid {
 		s.close()
 		return nil, invalidState
 	}
 	return s, nil
+}
+
+// Defer location and permission checks until hello so the game can offer
+// actionable move instructions for a disk image or translocated launch.
+func (s *session) prepareState() error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	s.state, err = supportDir(home, s.game, s.current)
+	if err != nil {
+		return model.Error("not_writable", err)
+	}
+	if appProcess(s.game, s.current, s.pid) != nil || os.Getppid() != s.pid {
+		return invalidState
+	}
+	return s.readPolicy()
 }
 
 // Keep one private directory per installation. A different channel or copy
@@ -137,7 +143,7 @@ func (s *session) close() {
 }
 
 // LaunchServices does not pass a file descriptor from open(1) to an app.
-// Check the actual executable vnode, not a process name or argument list.
+// Match the executable vnode without reading arbitrary command lines.
 // A zero expected PID requires no process to be using the executable.
 func appProcess(app string, r model.Release, expected int) error {
 	exe := filepath.Join(app, "Contents", "MacOS", r.Entrypoint)
@@ -203,7 +209,8 @@ func (s *session) waitForExit() bool {
 			continue
 		}
 		e := events[0]
-		return err == nil && n == 1 && e.Ident == uint64(s.pid) && e.Filter == unix.EVFILT_PROC && e.Fflags&unix.NOTE_EXIT != 0
+		return err == nil && n == 1 && e.Ident == uint64(s.pid) && e.Filter == unix.EVFILT_PROC &&
+			e.Flags&unix.EV_ERROR == 0 && e.Fflags&unix.NOTE_EXIT != 0
 	}
 	return false
 }
@@ -214,6 +221,7 @@ func openApp(app, trial string) (*exec.Cmd, error) {
 		args = append(args, "--env", trialEnv+"="+trial)
 	}
 	cmd := exec.Command("/usr/bin/open", append(args, app)...)
+	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
 	if err := cmd.Start(); err != nil {
 		return nil, err

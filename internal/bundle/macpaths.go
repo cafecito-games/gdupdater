@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/text/cases"
@@ -105,6 +106,11 @@ func walkMac(root *os.Root, skipStamp bool, visit func(string, fs.FileInfo) erro
 	err := walkFiles(root, true, func(name string, info fs.FileInfo) error {
 		if skipStamp && name == stamp {
 			return nil
+		}
+		if skipStamp || visit != nil {
+			if err := checkMacSource(filepath.Join(root.Name(), name)); err != nil {
+				return err
+			}
 		}
 		var link string
 		if info.Mode().Type() == fs.ModeSymlink {
