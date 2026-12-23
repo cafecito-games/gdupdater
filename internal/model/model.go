@@ -6,6 +6,8 @@ package model
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,8 +114,13 @@ func (r Release) Validate() error {
 		strings.IndexFunc(r.Entrypoint, unicode.IsControl) >= 0 {
 		return errors.New("invalid relative entry point")
 	}
-	u, err := url.Parse(r.Feed)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(r.Feed, "#") || !strings.HasSuffix(r.Feed, "/") || len(r.Feed) > 2048 {
+	return ValidateFeed(r.Feed)
+}
+
+// ValidateFeed checks the one accepted form of a public repository base URL.
+func ValidateFeed(feed string) error {
+	u, err := url.Parse(feed)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(feed, "#") || !strings.HasSuffix(feed, "/") || len(feed) > 2048 {
 		return errors.New("feed must be an HTTPS base URL with a trailing slash and no credentials, query or fragment")
 	}
 	return nil
@@ -134,7 +141,7 @@ func (r Release) Package() string {
 
 // Read decodes a single, bounded UTF-8 JSON document without unknown fields.
 func Read(path string, dst any) error {
-	f, err := os.Open(path)
+	f, err := openForRead(path)
 	if err != nil {
 		return err
 	}
@@ -154,13 +161,18 @@ func Read(path string, dst any) error {
 
 // Write atomically replaces a JSON file and syncs its containing directory.
 func Write(path string, value any) error {
-	parent := filepath.Dir(path)
-	f, err := os.CreateTemp(parent, ".gdupdater-*")
+	return ReplaceFile(path, func(w io.Writer) error { return json.NewEncoder(w).Encode(value) })
+}
+
+// ReplaceFile streams new contents to a private temporary file beside path,
+// flushes it and atomically moves it into place.
+func ReplaceFile(path string, write func(io.Writer) error) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".gdupdater-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(value)
+	err = write(f)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -171,6 +183,32 @@ func Write(path string, value any) error {
 		return err
 	}
 	return Replace(f.Name(), path)
+}
+
+// VerifyFile checks that path is a regular file with exactly the given length
+// and lowercase hexadecimal SHA-256, copying the checked bytes to w.
+func VerifyFile(path string, size int64, digest string, w io.Writer) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != size || size <= 0 || size > MaxPackage {
+		return errors.New("invalid artifact type or size")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(w, hash), io.LimitReader(f, size+1))
+	if err != nil {
+		return err
+	}
+	if n != size || hex.EncodeToString(hash.Sum(nil)) != digest {
+		return errors.New("artifact length or SHA-256 mismatch")
+	}
+	return nil
 }
 
 type problem struct {
@@ -191,7 +229,7 @@ func Error(code string, err error) error {
 // Code returns the public failure code without exposing the underlying diagnostic.
 func Code(err error) string {
 	switch {
-	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), volumeFull(err):
 		return "no_space"
 	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
 		return "not_writable"
