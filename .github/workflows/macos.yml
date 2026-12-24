@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.x'
@@ -47,7 +48,11 @@ jobs:
       - name: Check the signing scripts without credentials
         run: |
           bash -n tests/macos/ci/sign.sh
+          python3 -m venv "$RUNNER_TEMP/scons"
+          "$RUNNER_TEMP/scons/bin/python" -m pip install --require-hashes -r native/requirements.txt
+          echo "$RUNNER_TEMP/scons/bin" >> "$GITHUB_PATH"
           bash tests/macos/ci/install.sh
+      - run: task test:native
       - name: Prepare unsigned Orchard exports with a placeholder team
         env:
           GDUPDATER_TEAM_ID: AAAAA11111

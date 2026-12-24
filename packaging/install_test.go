@@ -113,6 +113,13 @@ func TestDistribution(t *testing.T) {
 		if model.Read(filepath.Join(bin, "runtime.json"), &meta) != nil || meta.Version != model.Version || meta.Target != id {
 			t.Fatal("wrong runtime", id)
 		}
+		if id == model.Linux {
+			for _, name := range []string{"gdupdater-native.so", "godot-cpp-LICENSE.md"} {
+				if _, err := os.Stat(filepath.Join(bin, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 		for _, name := range []string{"gdupdater-agent", "gdupdater-boot"} {
 			_, err := os.Stat(filepath.Join(bin, name+ext))
 			if id == model.MacOS && name == "gdupdater-boot" {
@@ -153,6 +160,9 @@ index = "%s/gpm-index.toml"
 	dirs, err := os.ReadDir(filepath.Join(dir, addon, "bin"))
 	if err != nil || len(dirs) != 2 || dirs[0].Name() != model.Linux || dirs[1].Name() != model.Windows {
 		t.Fatalf("expected implicit Linux host and Windows runtime only: %v %v", dirs, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, addon, "bin", model.Linux, "gdupdater-native.so")); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Rename(filepath.Join(dir, addon, "bin"), filepath.Join(dir, "unavailable")); err != nil {
 		t.Fatal(err)

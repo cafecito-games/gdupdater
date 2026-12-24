@@ -78,9 +78,11 @@ func build() error {
 			return err
 		}
 		if target.id == model.Linux {
-			cmd := exec.Command("sh", "native/linux/build.sh", dir)
-			cmd.Stderr = os.Stderr
-			if err := cmd.Run(); err != nil {
+			const lib = "gdupdater-native.so"
+			if err := copyFile(filepath.Join("out", "bin", lib), filepath.Join(dir, lib)); err != nil {
+				return err
+			}
+			if err := copyFile("godot-cpp/LICENSE.md", filepath.Join(dir, "godot-cpp-LICENSE.md")); err != nil {
 				return err
 			}
 		}

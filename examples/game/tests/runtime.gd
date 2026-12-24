@@ -47,9 +47,11 @@ func _ready() -> void:
 
 	# Exercise actual nonblocking writes, a partial line and helper death.
 	client = PipeClient.new()
+	var platform := PipeClient.RuntimePlatform.new()
+	platform._agent = ProjectSettings.globalize_path("res://tests/echo.sh")
 	client.message.connect(_on_message)
 	client.disconnected.connect(_on_disconnect)
-	assert(client.start(ProjectSettings.globalize_path("res://tests/echo.sh")))
+	assert(client.start(platform))
 	client.send({ "event": "pear" })
 	for frame_index: int in range(240):
 		client.poll()
@@ -61,7 +63,7 @@ func _ready() -> void:
 
 	# A handler that closes the pipe must not hear about the bytes behind its frame.
 	client = PipeClient.new()
-	assert(client.start(ProjectSettings.globalize_path("res://tests/echo.sh")))
+	assert(client.start(platform))
 	client.message.connect(client.close.unbind(1))
 	client.disconnected.connect(_on_disconnect)
 	client._receive(("{}\n" + "x".repeat(65536)).to_utf8_buffer())
@@ -102,7 +104,7 @@ func _start_updater(mode: String) -> Updater:
 		"target": "test",
 		"build": 41.0,
 	}
-	updater._agent = ProjectSettings.globalize_path("res://tests/helper.sh")
+	updater._platform._agent = ProjectSettings.globalize_path("res://tests/helper.sh")
 	updater._state = Updater.State.IDLE
 	updater.failed.connect(_on_updater_error)
 	updater.cancelled.connect(_events.append.bind("cancelled"))

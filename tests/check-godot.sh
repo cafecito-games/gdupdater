@@ -108,7 +108,7 @@ if $editor; then
     cp orchard.toml "$fixture"
     cp examples/game/icon.png "$fixture/examples/game/"
     cp examples/game/export_presets.cfg "$project/"
-    cp out/bin/gdupdater out/bin/gdupdater-agent out/bin/gdupdater-boot out/bin/gdupdater-lease.so "$project/$addon/bin/linux-x86_64/"
+    cp out/bin/gdupdater out/bin/gdupdater-agent out/bin/gdupdater-boot out/bin/gdupdater-native.so "$project/$addon/bin/linux-x86_64/"
     cp "$addon/gdupdater" "$addon/gdupdater.cmd" "$project/$addon/"
     cli="$project/$addon/gdupdater"
     "$cli" init --repository "$fixture/repository" --keys "$fixture/keys"

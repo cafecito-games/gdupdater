@@ -19,6 +19,7 @@ mkdir -p dist
 work=$(mktemp -d "$PWD/dist/.release.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 git archive HEAD | tar -xf - -C "$work"
+git -C godot-cpp archive "$(git rev-parse HEAD:godot-cpp)" | tar -xf - -C "$work/godot-cpp"
 cd "$work"
 go run ./packaging/release stamp "$version"
 task check

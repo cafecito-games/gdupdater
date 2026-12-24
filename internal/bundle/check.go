@@ -122,7 +122,7 @@ func linuxHeader(f io.Reader) (elf.Header64, bool) {
 	return h, ok
 }
 
-func checkLeaseLibrary(path string) error {
+func checkNativeLibrary(path string) error {
 	if err := checkFile(path, maxFile); err != nil {
 		return err
 	}
