@@ -23,9 +23,15 @@ var _deadline: int
 
 
 ## Start the prepared sibling executable without a shell or inherited arguments.
-func start(executable: String) -> bool:
+func start(executable: String, linux_lease: String = "") -> bool:
 	var handles: Dictionary[String, Variant]
+	# The native fork hook passes the lease in this child only. Keep this
+	# synchronous so no other main-thread spawn can see the marker.
+	if not linux_lease.is_empty():
+		OS.set_environment("GDUPDATER_LEASE", linux_lease)
 	handles.assign(OS.execute_with_pipe(executable, PackedStringArray(), false))
+	if not linux_lease.is_empty():
+		OS.unset_environment("GDUPDATER_LEASE")
 	if handles.is_empty():
 		return false
 	_pid = handles["pid"]

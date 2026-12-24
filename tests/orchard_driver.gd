@@ -55,6 +55,9 @@ func _process(_delta: float) -> void:
 		_quit(24)
 		return
 	match command:
+		"open_browser":
+			if OS.shell_open("https://example.invalid/sign-in") != OK:
+				_quit(27)
 		"check":
 			GameUpdater.check_for_updates()
 		"download":

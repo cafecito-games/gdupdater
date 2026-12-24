@@ -106,12 +106,33 @@ func executable(path, target, publisher string) error {
 		}
 		return nil
 	}
-	var h elf.Header64
-	if target != model.Linux || (runtime.GOOS != "windows" && info.Mode()&0100 == 0) || binary.Read(f, binary.LittleEndian, &h) != nil ||
-		string(h.Ident[:4]) != elf.ELFMAG || h.Ident[elf.EI_CLASS] != byte(elf.ELFCLASS64) ||
-		h.Ident[elf.EI_DATA] != byte(elf.ELFDATA2LSB) || h.Machine != uint16(elf.EM_X86_64) ||
+	h, ok := linuxHeader(f)
+	if target != model.Linux || (runtime.GOOS != "windows" && info.Mode()&0100 == 0) || !ok ||
 		(h.Type != uint16(elf.ET_EXEC) && h.Type != uint16(elf.ET_DYN)) || h.Entry == 0 {
 		return fmt.Errorf("expected executable Linux x86-64 ELF at %q", path)
+	}
+	return nil
+}
+
+func linuxHeader(f io.Reader) (elf.Header64, bool) {
+	var h elf.Header64
+	ok := binary.Read(f, binary.LittleEndian, &h) == nil &&
+		string(h.Ident[:4]) == elf.ELFMAG && h.Ident[elf.EI_CLASS] == byte(elf.ELFCLASS64) &&
+		h.Ident[elf.EI_DATA] == byte(elf.ELFDATA2LSB) && h.Machine == uint16(elf.EM_X86_64)
+	return h, ok
+}
+
+func checkLeaseLibrary(path string) error {
+	if err := checkFile(path, maxFile); err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if h, ok := linuxHeader(f); !ok || h.Type != uint16(elf.ET_DYN) || h.Entry != 0 {
+		return fmt.Errorf("expected Linux x86-64 shared library at %q", path)
 	}
 	return nil
 }

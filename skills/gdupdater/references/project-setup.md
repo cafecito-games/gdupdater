@@ -71,6 +71,9 @@ enabled=false
 enabled.gdupdater_direct=true
 ```
 
+On Linux, order `GameUpdater` before any autoload that opens URLs or starts
+other processes. It protects the launcher's lock from those children.
+
 The plugin entry is required for CI. Its export hook writes
 `gdupdater-export.json` beside each opted-in export, including headless
 ones, and `prepare` rejects an export without that stamp. If

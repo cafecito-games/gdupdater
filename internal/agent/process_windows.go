@@ -5,6 +5,7 @@ package agent
 
 import (
 	"errors"
+	"io"
 	"os"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 type parentHandle = *wintrial.Process
+
+func (s *session) input() io.Reader { return os.Stdin }
 
 func (s *session) bind(exe string) (*session, error) {
 	parent, err := wintrial.Parent(exe)

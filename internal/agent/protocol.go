@@ -134,7 +134,7 @@ func Serve() error {
 		return err
 	}
 	defer s.close()
-	return s.serve(os.Stdin, os.Stdout)
+	return s.serve(s.input(), os.Stdout)
 }
 
 func (s *session) serve(in io.Reader, out io.Writer) error {

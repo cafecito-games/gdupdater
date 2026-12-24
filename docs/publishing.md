@@ -2,7 +2,10 @@
 
 Use a fresh working directory outside the repository for publisher inputs.
 The examples use the local CLI from `task build`. It expects the matching
-`gdupdater-boot` and `gdupdater-agent` beside it for prepare. Package, publish,
+`gdupdater-boot` and `gdupdater-agent` beside it for prepare. For Linux, keep
+`gdupdater-lease.so` alongside the helper. Prepare adds the library and its
+GDExtension manifest to the version directory so existing launchers can
+receive the fix through a normal game update. Package, publish,
 renew and verify can run on a machine with just the matching CLI and their
 inputs. No command deploys files or inspects the contents of a game PCK.
 
