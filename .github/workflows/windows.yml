@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.x'
@@ -42,6 +43,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          python -m venv "$env:RUNNER_TEMP/scons"
+          & "$env:RUNNER_TEMP/scons/Scripts/python.exe" -m pip install --require-hashes -r native/requirements.txt
+          if ($LASTEXITCODE) { throw "SCons installation failed" }
+          "$env:RUNNER_TEMP/scons/Scripts" >> $env:GITHUB_PATH
           $tools = Get-Content -Raw tests/tools.lock | ConvertFrom-StringData
           Set-Location $env:RUNNER_TEMP
           function Get-CheckedAsset($url, $file, $expected) {
@@ -72,6 +77,7 @@ jobs:
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "$env:RUNNER_TEMP\gdkit" >> $env:GITHUB_PATH
           "$env:RUNNER_TEMP\task" >> $env:GITHUB_PATH
+      - run: task test:native
       - name: Run Windows GUI trial and recovery
         shell: pwsh
         run: |

@@ -35,6 +35,8 @@ enum State { DISABLED, IDLE, CHECKING, AVAILABLE, DOWNLOADING, VERIFYING, READY,
 
 ## JSON Lines transport used by this autoload.
 const PipeClient = preload("pipe_client.gd")
+## Platform-specific launch support for prepared exports.
+const RuntimePlatform = preload("runtime_platform.gd")
 const _VERSION: String = "0.1.0-dev"
 const _HELLO_TIMEOUT_MS: int = 10000
 const _UNAVAILABLE: String = "The update helper is unavailable."
@@ -43,8 +45,7 @@ var _state: State = State.DISABLED
 var _safe_state: State = State.IDLE
 var _release: GDUpdateRelease
 var _identity: Dictionary[String, Variant]
-var _agent: String
-var _linux_lease: String
+var _platform: RuntimePlatform = RuntimePlatform.new()
 var _client: PipeClient
 var _closing_pid: int
 var _connected: bool
@@ -64,11 +65,6 @@ func _ready() -> void:
 	set_process(false)
 	if OS.has_feature("editor"):
 		return
-	if OS.get_name() == "macOS":
-		if not OS.has_feature("arm64"):
-			return
-	elif OS.get_name() not in ["Linux", "Windows"] or not OS.has_feature("x86_64"):
-		return
 	if not ProjectSettings.has_setting("gdupdater/enabled"):
 		return
 	if ProjectSettings.get_setting_with_override("gdupdater/enabled") != true:
@@ -77,28 +73,11 @@ func _ready() -> void:
 
 
 func _detect_installation(executable: String) -> void:
-	var folder: String = executable.get_base_dir()
-	if OS.get_name() == "Linux":
-		# Protect the inherited lock before any other autoload can open a URL,
-		# even when the helper or release metadata needs repair.
-		_linux_lease = OS.get_environment("GDUPDATER_LEASE")
-		if _linux_lease.is_empty():
-			return
-		var path: String = folder.path_join("gdupdater-lease.gdextension")
-		var status := GDExtensionManager.load_extension(path)
-		OS.unset_environment("GDUPDATER_LEASE")
-		if status != GDExtensionManager.LOAD_STATUS_OK:
-			return
-	var suffix: String = ".exe" if OS.get_name() == "Windows" else ""
-	_agent = folder.path_join("gdupdater-agent" + suffix)
-	var target: String = OS.get_name().to_lower() + "-x86_64"
-	if OS.get_name() == "macOS":
-		var contents: String = folder.get_base_dir()
-		_agent = contents.path_join("Helpers/gdupdater-agent")
-		folder = contents.path_join("Resources/gdupdater")
-		target = "macos-arm64"
+	if not _platform.prepare(executable):
+		return
+	var folder: String = _platform.directory
 	var record: String = folder.path_join("release.json")
-	if not FileAccess.file_exists(record) or not FileAccess.file_exists(_agent):
+	if not FileAccess.file_exists(record):
 		return
 	if not FileAccess.file_exists(folder.path_join("root.json")):
 		return
@@ -113,7 +92,7 @@ func _detect_installation(executable: String) -> void:
 	if (
 			_identity.get("schema") == 1
 			and _identity.get("bootstrap_protocol") == 1
-			and _identity.get("target") == target
+			and _identity.get("target") == _platform.target
 			and _identity.get("entrypoint") == executable.get_file()
 			and _identity.get("game_id") is String
 			and _identity.get("channel") is String
@@ -226,7 +205,7 @@ func _pump() -> void:
 		_client = PipeClient.new()
 		_client.message.connect(_receive)
 		_client.disconnected.connect(_disconnect_helper)
-		if not _client.start(_agent, _linux_lease):
+		if not _client.start(_platform):
 			_disconnect_helper()
 			return
 		set_process(true)

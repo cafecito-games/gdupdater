@@ -40,6 +40,7 @@ func TestRelaunchWithBrowserOpen(t *testing.T) {
 
 	opener := f.path("bin/xdg-open")
 	f.write(opener, `#!/bin/sh
+echo "${GDUPDATER_LEASE-unset}" > "$XDG_DATA_HOME/browser.lease"
 echo $$ > "$XDG_DATA_HOME/browser.pid"
 exec sleep 90
 `)
@@ -63,6 +64,9 @@ exec sleep 90
 		time.Sleep(25 * time.Millisecond)
 	}
 	f.assert(browser != nil, "xdg-open did not start")
+	marker, err := os.ReadFile(filepath.Join(f.data, "browser.lease"))
+	must(t, err)
+	f.assert(string(marker) == "unset\n", "xdg-open inherited the launcher environment")
 	dir := fmt.Sprintf("/proc/%d/fd", browser.Pid)
 	fds, err := os.ReadDir(dir)
 	must(t, err)

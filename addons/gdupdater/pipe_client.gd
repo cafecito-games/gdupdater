@@ -11,9 +11,12 @@ signal message(fields: Dictionary[String, Variant])
 ## The helper exited, stalled, or sent a malformed frame.
 signal disconnected
 
+## Platform-specific launch support for prepared exports.
+const RuntimePlatform = preload("runtime_platform.gd")
 const _MAX_LINE: int = 65536
 const _WRITE_TIMEOUT_MS: int = 5000
 
+var _retry_writes: bool
 var _pid: int
 var _pipe: FileAccess
 var _stderr: FileAccess
@@ -22,16 +25,10 @@ var _pending: Array[PackedByteArray]
 var _deadline: int
 
 
-## Start the prepared sibling executable without a shell or inherited arguments.
-func start(executable: String, linux_lease: String = "") -> bool:
-	var handles: Dictionary[String, Variant]
-	# The native fork hook passes the lease in this child only. Keep this
-	# synchronous so no other main-thread spawn can see the marker.
-	if not linux_lease.is_empty():
-		OS.set_environment("GDUPDATER_LEASE", linux_lease)
-	handles.assign(OS.execute_with_pipe(executable, PackedStringArray(), false))
-	if not linux_lease.is_empty():
-		OS.unset_environment("GDUPDATER_LEASE")
+## Attach the nonblocking transport to the platform's update helper.
+func start(platform: RuntimePlatform) -> bool:
+	var handles: Dictionary[String, Variant] = platform.start_agent()
+	_retry_writes = platform.retry_writes
 	if handles.is_empty():
 		return false
 	_pid = handles["pid"]
@@ -66,9 +63,7 @@ func poll() -> void:
 	elif not _pending.is_empty():
 		if _pipe.store_buffer(_pending[0]):
 			_pending.pop_front()
-		# Nonblocking Windows byte pipes can report partial writes without
-		# telling GDScript how many bytes to skip. Never replay such a frame.
-		elif OS.get_name() == "Windows" or Time.get_ticks_msec() >= _deadline:
+		elif not _retry_writes or Time.get_ticks_msec() >= _deadline:
 			_fail()
 
 

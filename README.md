@@ -116,13 +116,16 @@ read-only location. See [platform test results](docs/validation.md) and
 
 The [Orchard sample](examples/game) runs an entire update and rollback on
 Linux x86-64 with stock Godot 4.7.2, a local HTTPS feed and disposable
-signing keys. With Go 1.27, GCC, Xvfb, xauth, Mesa, curl, tar and unzip
-installed, run the following from a fresh checkout.
+signing keys. Install Go 1.27, GCC and G++, Python 3 with venv and pip,
+Xvfb, xauth, Mesa, curl, tar and unzip. From a fresh checkout, install
+the pinned [native build dependencies](native/README.md) and tools.
 
 ```sh
-mkdir -p out
+git submodule update --init godot-cpp
+python3 -m venv out/scons
+out/scons/bin/python -m pip install --require-hashes -r native/requirements.txt
 sh tests/install-linux-tools.sh "$PWD/out/tools"
-export PATH="$PWD/out/tools:$PATH"
+export PATH="$PWD/out/scons/bin:$PWD/out/tools:$PATH"
 export GODOT="$PWD/out/tools/godot"
 export XDG_DATA_HOME="$PWD/out/tools/data"
 task test:e2e:linux

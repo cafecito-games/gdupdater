@@ -31,10 +31,11 @@ Running from the editor, an ordinary unprepared export or an externally
 managed build leaves the addon disabled.
 
 On Linux, put **GameUpdater** before any autoload that starts subprocesses
-or opens URLs. At startup it marks the launcher's directory lock close-on-exec.
-Only the update helper inherits the lock, so a browser can stay open across
-game launches. The helper also watches the game process in case a child
-inherits a copy of the helper's input pipe.
+or opens URLs. The [native extension](../native/README.md) marks the
+launcher's directory lock close-on-exec at startup. Only the update helper
+inherits the lock, so a browser can stay open across game launches. The helper
+also watches the game process in case a child inherits a copy of the helper's
+input pipe.
 
 ## GameUpdater
 

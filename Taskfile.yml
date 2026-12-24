@@ -6,16 +6,20 @@ env:
 tasks:
   default:
     cmds: [task --list]
+  build:native:
+    desc: Build the stock Godot GDExtension for this desktop platform
+    platforms: [linux/amd64, windows/amd64, darwin/arm64]
+    cmds:
+      - scons -j4 target=template_release arch={{if eq ARCH "arm64"}}arm64{{else}}x86_64{{end}}
   build:
-    desc: Build the host CLI, agent and offline launcher
+    desc: Build the host CLI, agent, offline launcher and native runtime
+    deps: [build:native]
     env:
       CGO_ENABLED: '0'
     cmds:
       - mkdir -p out/bin
       - go build -trimpath -ldflags="-s -w" -o out/bin/ ./cmd/gdupdater
       - go build -trimpath -ldflags="-s -w {{if eq OS "windows"}}-H=windowsgui{{end}}" -o out/bin/ {{if ne OS "darwin"}}./cmd/gdupdater-boot{{end}} ./cmd/gdupdater-agent
-      - platforms: [linux/amd64]
-        cmd: sh native/linux/build.sh out/bin
   vet:
     desc: Check Go packages including the native integration harness
     cmds:
@@ -45,6 +49,12 @@ tasks:
       - task: race
       - task: godot
       - task: build
+      - task: test:native
+  test:native:
+    desc: Load the host GDExtension and check the platform API in stock Godot
+    deps: [build:native]
+    cmds:
+      - '"{{.GODOT | default "godot"}}" --headless --script tests/extension/smoke.gd'
   test:e2e:linux:
     desc: Export, sign, update and recover a stock Linux GUI game under Xvfb
     platforms: [linux/amd64]
@@ -82,6 +92,7 @@ tasks:
   dist:
     desc: Assemble manual, standalone and sliced gpm downloads under dist/VERSION
     platforms: [linux/amd64]
+    deps: [build:native]
     cmds:
       - go run ./packaging
   test:dist:

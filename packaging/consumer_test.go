@@ -98,10 +98,12 @@ func TestConsumer(t *testing.T) {
 		run(cli, "package", "--input", "ready"+build, "--output", "archives"+build)
 	}
 	run("tar", "-xf", "archives8/initial.tar.gz")
-	// With real local metadata and helper present, a managed build must
-	// still be inert. A non-executable test stub cannot satisfy this check.
+	// Even with the native library and metadata, bypassing the launcher
+	// must not let an unlocked game start an agent.
 	buildDir := at("Beacon/game/versions/8")
-	for _, name := range []string{"release.json", "root.json", "gdupdater-agent"} {
+	inert(filepath.Join(buildDir, "beacon.x86_64"), "--headless")
+	// An externally managed build must also stay inert with every file present.
+	for _, name := range []string{"release.json", "root.json", "gdupdater-agent", "gdupdater-native.so", "gdupdater-native.gdextension"} {
 		must(copyFile(filepath.Join(buildDir, name), at("managed/"+name)))
 	}
 	inert(at("managed/beacon.x86_64"), "--headless")
