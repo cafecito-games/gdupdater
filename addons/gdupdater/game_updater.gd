@@ -44,6 +44,7 @@ var _safe_state: State = State.IDLE
 var _release: GDUpdateRelease
 var _identity: Dictionary[String, Variant]
 var _agent: String
+var _linux_lease: String
 var _client: PipeClient
 var _closing_pid: int
 var _connected: bool
@@ -77,6 +78,17 @@ func _ready() -> void:
 
 func _detect_installation(executable: String) -> void:
 	var folder: String = executable.get_base_dir()
+	if OS.get_name() == "Linux":
+		# Protect the inherited lock before any other autoload can open a URL,
+		# even when the helper or release metadata needs repair.
+		_linux_lease = OS.get_environment("GDUPDATER_LEASE")
+		if _linux_lease.is_empty():
+			return
+		var path: String = folder.path_join("gdupdater-lease.gdextension")
+		var status := GDExtensionManager.load_extension(path)
+		OS.unset_environment("GDUPDATER_LEASE")
+		if status != GDExtensionManager.LOAD_STATUS_OK:
+			return
 	var suffix: String = ".exe" if OS.get_name() == "Windows" else ""
 	_agent = folder.path_join("gdupdater-agent" + suffix)
 	var target: String = OS.get_name().to_lower() + "-x86_64"
@@ -214,7 +226,7 @@ func _pump() -> void:
 		_client = PipeClient.new()
 		_client.message.connect(_receive)
 		_client.disconnected.connect(_disconnect_helper)
-		if not _client.start(_agent):
+		if not _client.start(_agent, _linux_lease):
 			_disconnect_helper()
 			return
 		set_process(true)

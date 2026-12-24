@@ -31,6 +31,18 @@ type Options struct {
 	DryRun                                                bool
 }
 
+const (
+	leaseLibrary   = "gdupdater-lease.so"
+	leaseExtension = "gdupdater-lease.gdextension"
+	leaseConfig    = `[configuration]
+entry_symbol="gdupdater_lease_init"
+compatibility_minimum="4.7"
+
+[libraries]
+linux.x86_64="` + leaseLibrary + `"
+`
+)
+
 type project struct {
 	GameID   string `toml:"game_id"`
 	Name     string `toml:"name"`
@@ -106,7 +118,7 @@ func checkExport(dir string, release model.Release) error {
 			return nil
 		}
 		switch strings.ToLower(name) {
-		case "root.json", "release.json", agent, agent + ".exe":
+		case "root.json", "release.json", agent, agent + ".exe", leaseLibrary, leaseExtension:
 			return fmt.Errorf("reserved export name %q", name)
 		}
 		if !info.IsDir() && developerFile(name) {
@@ -197,6 +209,13 @@ func Prepare(o Options) (model.Release, error) {
 	if err != nil {
 		return release, err
 	}
+	var library string
+	if release.Target == model.Linux {
+		library = filepath.Join(filepath.Dir(helper), leaseLibrary)
+		if err := checkLeaseLibrary(library); err != nil {
+			return release, err
+		}
+	}
 	if o.DryRun {
 		if icon != nil && release.Target == model.Windows {
 			return release, writeWindowsLauncher(io.Discard, launcher, icon)
@@ -218,6 +237,14 @@ func Prepare(o Options) (model.Release, error) {
 		}
 		if err := copyFile(helper, filepath.Join(build, binaryName(agent, release.Target)), 0755); err != nil {
 			return err
+		}
+		if release.Target == model.Linux {
+			if err := copyFile(library, filepath.Join(build, leaseLibrary), 0644); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(build, leaseExtension), []byte(leaseConfig), 0644); err != nil {
+				return err
+			}
 		}
 		if err := os.WriteFile(filepath.Join(build, "root.json"), root, 0644); err != nil {
 			return err

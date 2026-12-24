@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,8 @@ import (
 )
 
 type parentHandle = int
+
+func (s *session) input() io.Reader { return os.Stdin }
 
 const trialEnv = "GDUPDATER_TRIAL"
 

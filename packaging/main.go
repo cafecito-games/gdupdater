@@ -77,6 +77,13 @@ func build() error {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
+		if target.id == model.Linux {
+			cmd := exec.Command("sh", "native/linux/build.sh", dir)
+			cmd.Stderr = os.Stderr
+			if err := cmd.Run(); err != nil {
+				return err
+			}
+		}
 		for _, name := range []string{"gdupdater", "gdupdater-agent", "gdupdater-boot"} {
 			if target.id == model.MacOS && name == "gdupdater-boot" {
 				continue

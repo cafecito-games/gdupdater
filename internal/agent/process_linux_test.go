@@ -4,6 +4,8 @@
 package agent
 
 import (
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"testing"
@@ -58,5 +60,40 @@ func TestWaitForRealExit(t *testing.T) {
 	s.leave = time.Second
 	if !s.waitForExit() {
 		t.Fatal("missed actual exit")
+	}
+}
+
+func TestGameInputStopsAtParentExitWithWriterStillOpen(t *testing.T) {
+	child := exec.Command("sleep", "30")
+	requireOK(t, child.Start())
+	defer child.Process.Kill()
+	fd, err := unix.PidfdOpen(child.Process.Pid, 0)
+	requireOK(t, err)
+	defer unix.Close(fd)
+	r, w, err := os.Pipe()
+	requireOK(t, err)
+	defer r.Close()
+	defer w.Close()
+	in := gameInput{r, fd}
+	_, err = w.WriteString("a")
+	requireOK(t, err)
+	var buf [1]byte
+	if n, err := in.Read(buf[:]); n != 1 || err != nil || buf[0] != 'a' {
+		t.Fatalf("read from live game: n=%d, err=%v, data=%q", n, err, buf)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := in.Read(buf[:])
+		done <- err
+	}()
+	requireOK(t, child.Process.Kill())
+	_ = child.Wait()
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("expected EOF after game exit, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("helper waited for an inherited writer after game exit")
 	}
 }

@@ -6,6 +6,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -35,6 +36,38 @@ func (s *session) bind(exe string) (*session, error) {
 func (s *session) close() {
 	unix.Close(s.parentFD)
 	s.lease.Close()
+}
+
+// Godot 4.7 creates the helper's pipes without O_CLOEXEC. A browser can
+// therefore keep stdin open after the game exits. Treat death of the bound
+// game as EOF too. An armed handoff still runs to completion in supervise.
+type gameInput struct {
+	pipe     *os.File
+	parentFD int
+}
+
+func (s *session) input() io.Reader {
+	return gameInput{os.Stdin, s.parentFD}
+}
+
+func (in gameInput) Read(p []byte) (int, error) {
+	fds := []unix.PollFd{
+		{Fd: int32(in.pipe.Fd()), Events: unix.POLLIN},
+		{Fd: int32(in.parentFD), Events: unix.POLLIN},
+	}
+	for {
+		_, err := unix.Poll(fds, -1)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if fds[1].Revents != 0 {
+			return 0, io.EOF
+		}
+		return in.pipe.Read(p)
+	}
 }
 
 // waitForExit uses the original kernel process handle even after pipe EOF,

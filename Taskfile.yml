@@ -14,6 +14,8 @@ tasks:
       - mkdir -p out/bin
       - go build -trimpath -ldflags="-s -w" -o out/bin/ ./cmd/gdupdater
       - go build -trimpath -ldflags="-s -w {{if eq OS "windows"}}-H=windowsgui{{end}}" -o out/bin/ {{if ne OS "darwin"}}./cmd/gdupdater-boot{{end}} ./cmd/gdupdater-agent
+      - platforms: [linux/amd64]
+        cmd: sh native/linux/build.sh out/bin
   vet:
     desc: Check Go packages including the native integration harness
     cmds:
