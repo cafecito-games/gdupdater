@@ -50,9 +50,9 @@ jobs:
         with:
           url: ${{ vars.BOVEDA_URL }}
           identity-id: gdupdater-ci-macos
-          project: gdupdater
+          project: cafecito
           environment: prod
-          path: /signing/macos
+          path: /signing/apple
           recursive: "false"
           export-env: "false"
           export-token: "false"

@@ -28,7 +28,7 @@ are short-lived GitHub Actions artifacts in this public repository.
 > the hosted macOS runner and cap the token lifetime at 15 minutes.
 >
 > Allow only individual reads for the five names below in project
-> `gdupdater`, environment `prod`, folder `/signing/macos`. Use the authorized
+> `cafecito`, environment `prod`, folder `/signing/apple`. Use the authorized
 > Developer ID Application certificate and App Store Connect key. Exclude
 > folder listing, other paths, writes and TUF keys. Test the permitted reads
 > and rejection of pushes, pull requests, other workflows, branches, repos,
