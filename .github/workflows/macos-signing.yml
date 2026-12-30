@@ -46,7 +46,7 @@ jobs:
           task prepare:e2e:macos
           sh tests/macos/export.sh "$GDUPDATER_MAC_FIXTURES"
       - name: Fetch named signing material through GitHub OIDC
-        uses: cafecito-games/boveda/action@2d5ac39da31517e7d0c6becd28266793be24180e # v0.4.0
+        uses: cafecito-games/boveda/action@00a108af2ed40b045f5be86f10ab10ca9acd4a1e # v0.5.0
         with:
           url: ${{ vars.BOVEDA_URL }}
           identity-id: gdupdater-ci-macos
